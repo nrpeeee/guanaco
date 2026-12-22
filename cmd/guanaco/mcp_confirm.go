@@ -21,13 +21,13 @@ end run`
 		return nil
 	default:
 		if p, err := exec.LookPath("zenity"); err == nil {
-			if err := exec.Command(p, "--question", "--title=Guanaco — Confirm Tool Server", "--no-markup", "--text="+msg).Run(); err != nil {
+			if err := exec.Command(p, "--question", "--title=Guanaco — Confirm Tool Server", "--no-markup", "--text="+zenityText(msg)).Run(); err != nil {
 				return errors.New("cancelled in confirmation dialog")
 			}
 			return nil
 		}
 		if p, err := exec.LookPath("kdialog"); err == nil {
-			if err := exec.Command(p, "--title", "Guanaco — Confirm Tool Server", "--warningyesno", msg).Run(); err != nil {
+			if err := exec.Command(p, "--title", "Guanaco — Confirm Tool Server", "--warningyesno", kdialogText(msg)).Run(); err != nil {
 				return errors.New("cancelled in confirmation dialog")
 			}
 			return nil

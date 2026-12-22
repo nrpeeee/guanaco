@@ -317,7 +317,7 @@ export async function send() {
     if (S.streams.has(S.chat.id)) { toast('Wait for the reply to finish'); return; }
     if (isCompacting(S.chat.id)) { toast('Already compacting this chat…'); return; }
     if (!currentModel()) { toast('Pick a model first', true); return; }
-    if (!isLocal(curProv()) && !S.settings.cloudHelpers) {
+    if (!isLocal(curProv(), currentModel()) && !S.settings.cloudHelpers) {
       toast('Enable “Helper requests to cloud models” in Providers to compact cloud chats', true);
       return;
     }
@@ -693,7 +693,7 @@ async function runMusicGen(chat, musicOpts, target, opts = {}) {
 
 // Stream one assistant reply (or one compare column) into `am`.
 async function streamInto(chat, am, history, ctrl, host0) {
-  const { provider, model } = am, local = isLocal(provider);
+  const { provider, model } = am, local = isLocal(provider, model);
   delete am.status;
   let thinkStart = 0, ended = false;
   try {
@@ -712,7 +712,7 @@ async function streamInto(chat, am, history, ctrl, host0) {
       enabled: true, results: Number(S.settings.searchResults), engine: S.settings.searchEngine, searx_url: S.settings.searxUrl,
       rewrite: S.settings.searchRewrite && (local || S.settings.cloudHelpers),
     };
-    if (toolsActive(provider) && !host0) body.tools = true;
+    if (toolsActive(provider, model) && !host0) body.tools = true;
     const js = parseJsonSchema(S.settings.jsonSchema);
     if (js.ok && !js.empty) body.json_schema = js.value;
     const rag = ragRequestOpts(chat);
@@ -891,7 +891,7 @@ function newReply(provider, model, specs) {
   if (!specs) return mk(provider, model);
   const cols = specs.map(sp => mk(sp.provider, sp.model));
   // Two local models run one after the other (they would fight over VRAM / swap constantly); anything involving a cloud model runs in parallel.
-  if (cols.every(c => isLocal(c.provider))) cols[1].status = `Waiting for ${cols[0].model} to finish…`;
+  if (cols.every(c => isLocal(c.provider, c.model))) cols[1].status = `Waiting for ${cols[0].model} to finish…`;
   return { id: uid(), role: 'assistant', content: '', provider: cols[0].provider, model: cols[0].model, created: Date.now(), cols, pick: 0 };
 }
 async function runReply(chat, am, history, ctrl) {
@@ -900,7 +900,7 @@ async function runReply(chat, am, history, ctrl) {
     if (ctrl.signal.aborted) { t.stopped = true; delete t.status; delete t._streaming; return; }
     return streamInto(chat, t, history, ctrl, !!am.cols);
   };
-  if (am.cols && targets.every(c => isLocal(c.provider))) for (const t of targets) await go(t);
+  if (am.cols && targets.every(c => isLocal(c.provider, c.model))) for (const t of targets) await go(t);
   else await Promise.all(targets.map(go));
   if (am.cols) syncPick(am);
 }
@@ -913,7 +913,7 @@ async function autoTitle(chat, provider, model) {
   if (S.chat === chat) renderTopbar();
   upsertMeta(chat);
   // Cloud chats only get a model-written title if the user allowed helper calls.
-  const allowed = isLocal(provider) || S.settings.cloudHelpers;
+  const allowed = isLocal(provider, model) || S.settings.cloudHelpers;
   if (S.settings.autoTitle && first.content && allowed) {
     try {
       const r = await api('/title', { method: 'POST', body: JSON.stringify({ provider, model, text: first.content }) });

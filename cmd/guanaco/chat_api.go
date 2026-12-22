@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type chatReq struct {
@@ -86,7 +87,8 @@ func (a *App) chat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	prov, cfg, err := a.reg.Get(providerID(cr.Provider))
+	// Narrowed to the model: documents and tools depend on where it runs.
+	prov, cfg, err := a.reg.GetModel(r.Context(), providerID(cr.Provider), cr.Model)
 	if err != nil {
 		emit(map[string]any{"t": "error", "c": err.Error()})
 		return
@@ -122,6 +124,7 @@ func (a *App) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msgs = withSystemNote(msgs, note)
+	mcpDefs, plainMsgs := len(defs), msgs
 	mediaDefs, mediaTools, mediaNote := a.resolveMediaTools(cfg, len(schema) > 0)
 	for _, md := range mediaDefs {
 		if _, exists := toolMap[md.Name]; !exists {
@@ -150,9 +153,21 @@ func (a *App) chat(w http.ResponseWriter, r *http.Request) {
 		emit(ev)
 	}
 
-	const maxBuiltinToolRounds = 4
+	const (
+		maxBuiltinToolRounds = 4
+		maxMediaCalls        = 8 // per request: each one is a GPU job, and a model can get stuck repeating itself
+	)
 	var finalStats *Stats
 	hadPriorContent := false
+	priorText := "" // the reply's text from earlier rounds, as the browser has it
+	// replyText is the whole reply so far when this round's text is s.
+	replyText := func(s string) string {
+		if s != "" && hadPriorContent {
+			s = "\n\n" + s
+		}
+		return priorText + s
+	}
+	mediaRun := 0
 	for round := 0; round < maxBuiltinToolRounds; round++ {
 		var fullText strings.Builder // the reply's text, for finding tool calls written into it
 		var roundCalls []ToolCall
@@ -176,6 +191,15 @@ func (a *App) chat(w http.ResponseWriter, r *http.Request) {
 				emit(map[string]any{"t": "delta", "c": content, "th": d.Thinking})
 			}
 		})
+		// The media tools are offered without the user asking for tools, so a model
+		// or server that can't take tools must still be able to chat.
+		if err != nil && round == 0 && ttft == 0 && mcpDefs == 0 && len(defs) > 0 && r.Context().Err() == nil && strings.Contains(strings.ToLower(err.Error()), "tool") {
+			defs, toolMap = nil, map[string]mcpTool{}
+			msgs = plainMsgs
+			req.Tools, req.Messages = nil, msgs
+			round--
+			continue
+		}
 		if err != nil {
 			if r.Context().Err() == nil {
 				emit(map[string]any{"t": "error", "c": err.Error()})
@@ -198,7 +222,7 @@ func (a *App) chat(w http.ResponseWriter, r *http.Request) {
 
 		// Some local models write their tool calls into the text as JSON instead of
 		// using the API's tool calling. Take them out of the text and run them.
-		var replaceContent *string
+		var replaceContent *string // this round's text only: see replyText
 		if len(roundCalls) == 0 && len(defs) > 0 {
 			think, text := splitLeadingThink(fullText.String())
 			if tcs, cleaned := extractTextToolCalls(text, toolMap); len(tcs) > 0 {
@@ -226,6 +250,10 @@ func (a *App) chat(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(mediaCalls) == 0 {
+			if replaceContent != nil {
+				whole := replyText(*replaceContent)
+				replaceContent = &whole
+			}
 			emitCalls(externalCalls, replaceContent)
 			break
 		}
@@ -233,15 +261,23 @@ func (a *App) chat(w http.ResponseWriter, r *http.Request) {
 		assistantText := fullText.String()
 		if replaceContent != nil {
 			assistantText = *replaceContent
-			emit(map[string]any{"t": "replace_content", "c": assistantText})
+			emit(map[string]any{"t": "replace_content", "c": replyText(assistantText)})
 		}
+		priorText = replyText(assistantText)
 		if strings.TrimSpace(assistantText) != "" {
 			hadPriorContent = true
 		}
 
+		if len(mediaCalls) > maxMediaCalls+1 { // one over, to tell the model about the limit
+			mediaCalls = mediaCalls[:maxMediaCalls+1]
+		}
 		msgs = append(msgs, Message{Role: "assistant", Content: assistantText, ToolCalls: mediaCalls})
 		for _, tc := range mediaCalls {
-			toolOut := a.execMediaToolCall(r.Context(), emit, tc)
+			toolOut := `{"ok":false,"error":"not run: the limit of image and music generations for one reply is reached"}`
+			if mediaRun < maxMediaCalls {
+				mediaRun++
+				toolOut = a.execMediaToolCall(r.Context(), emit, tc)
+			}
 			msgs = append(msgs, Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Name, Content: toolOut})
 		}
 		if len(externalCalls) > 0 {
@@ -759,7 +795,7 @@ func (a *App) title(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, "no model selected")
 		return
 	}
-	p, _, err := a.reg.Get(providerID(in.Provider))
+	p, _, err := a.reg.GetModel(r.Context(), providerID(in.Provider), in.Model)
 	if err != nil {
 		jsonErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -826,7 +862,7 @@ func (a *App) compact(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, "no model selected")
 		return
 	}
-	p, cfg, err := a.reg.Get(providerID(in.Provider))
+	p, cfg, err := a.reg.GetModel(r.Context(), providerID(in.Provider), in.Model)
 	if err != nil {
 		jsonErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -855,16 +891,21 @@ func (a *App) compact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	const maxTranscriptRunes = 32000
-	perTurn := maxTranscriptRunes / len(turns)
-	if perTurn > 4000 {
-		perTurn = 4000
-	}
-	if perTurn < 400 {
-		perTurn = 400
-	}
-	var convo strings.Builder
-	for _, m := range turns {
+	// Every turn gets an equal share of the budget, and what a short turn leaves
+	// over goes to the turns before it. Only when the shares would become too
+	// small to say anything are the oldest turns left out, which the summary says.
+	const (
+		maxTranscriptRunes = 32000
+		maxTurnRunes       = 4000
+		minTurnRunes       = 40
+		turnOverhead       = 16 // role, line breaks, "…"
+	)
+	omitted := max(0, len(turns)-maxTranscriptRunes/(minTurnRunes+turnOverhead))
+	turns = turns[omitted:]
+	parts := make([]string, len(turns))
+	left := maxTranscriptRunes
+	for i := len(turns) - 1; i >= 0; i-- {
+		m := turns[i]
 		content := strings.TrimSpace(m.Content)
 		if len(m.Images) > 0 {
 			note := fmt.Sprintf("[%d image(s) attached]", len(m.Images))
@@ -882,10 +923,12 @@ func (a *App) compact(w http.ResponseWriter, r *http.Request) {
 				content = note + "\n" + content
 			}
 		}
-		fmt.Fprintf(&convo, "%s:\n%s\n\n", m.Role, truncateRunes(content, perTurn))
+		content = truncateRunes(content, min(maxTurnRunes, left/(i+1)-turnOverhead))
+		left -= utf8.RuneCountInString(content) + turnOverhead
+		parts[i] = m.Role + ":\n" + content + "\n\n"
 	}
 
-	prompt := compactPrompt + truncateRunes(convo.String(), maxTranscriptRunes+2000)
+	prompt := compactPrompt + strings.Join(parts, "")
 	summary, err := complete(r.Context(), p, in.Model, []Message{{Role: "user", Content: prompt}}, 1500)
 	if err != nil {
 		jsonErr(w, http.StatusBadGateway, err.Error())
@@ -895,6 +938,9 @@ func (a *App) compact(w http.ResponseWriter, r *http.Request) {
 	if summary == "" {
 		jsonErr(w, http.StatusBadGateway, "model returned an empty summary")
 		return
+	}
+	if omitted > 0 {
+		summary += fmt.Sprintf("\n\n_The %d oldest messages did not fit and are not part of this summary._", omitted)
 	}
 	jsonOut(w, map[string]any{"summary": summary, "compacted": len(turns)})
 }
@@ -1331,6 +1377,9 @@ func (a *App) runImageGen(ctx context.Context, in *imageGenAPIReq, onStatus func
 				return nil, http.StatusBadRequest, errors.New("no image model selected")
 			}
 		}
+		if !a.reg.forModel(ctx, cfg, req.Model).isLocal() {
+			return nil, http.StatusBadRequest, errors.New(req.Model + " runs in Ollama's cloud; local image generation only supports local models")
+		}
 		gen = ig
 	}
 
@@ -1374,7 +1423,10 @@ func (a *App) generateImage(w http.ResponseWriter, r *http.Request) {
 
 const defaultMusicGenURL = "http://127.0.0.1:23765"
 
-var musicPollInterval = 500 * time.Millisecond
+var (
+	musicPollInterval = 500 * time.Millisecond
+	musicPollTimeout  = time.Hour // servers name their states freely, so an unknown final one must not poll forever
+)
 
 type musicGenAPIReq struct {
 	Provider       string `json:"provider,omitempty"`
@@ -1600,7 +1652,8 @@ func parseMusicReply(ctx context.Context, base string, resp *http.Response) (*mu
 	if status == "" {
 		status = strings.ToLower(strings.TrimSpace(obj.State))
 	}
-	if status == "failed" || status == "error" || status == "cancelled" || status == "canceled" {
+	switch status {
+	case "failed", "failure", "error", "cancelled", "canceled", "timeout", "timed_out", "expired", "aborted", "rejected":
 		msg := strings.TrimSpace(obj.Error)
 		if msg == "" {
 			msg = strings.TrimSpace(obj.Message)
@@ -1669,7 +1722,7 @@ func parseMusicReply(ctx context.Context, base string, resp *http.Response) (*mu
 		}
 	}
 
-	if out.audioURL != "" && (out.sessionID == "" || isMusicSessionDone(status)) {
+	if out.audioURL != "" && (out.sessionID == "" || !isMusicSessionRunning(status)) {
 		au, err := fetchLocalAudio(ctx, base, out.audioURL)
 		if err != nil {
 			return nil, err
@@ -1692,10 +1745,31 @@ func firstNonEmpty(vals ...string) string {
 
 func isMusicSessionDone(status string) bool {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "complete", "completed", "succeeded", "done", "ready", "finished":
+	case "complete", "completed", "succeeded", "success", "successful", "ok", "done", "ready", "finished":
 		return true
 	}
 	return false
+}
+
+// isMusicSessionRunning reports whether status says, or may mean, that the track
+// is still being made, so an audio URL sent with it is not to be fetched yet.
+func isMusicSessionRunning(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "", "created", "accepted", "submitted", "queued", "pending", "waiting", "starting", "started", "loading",
+		"running", "processing", "in_progress", "in-progress", "working", "generating", "decoding", "encoding":
+		return true
+	}
+	return false
+}
+
+// musicServerRoot strips the endpoint path musicGenUrl may end in.
+func musicServerRoot(base string) string {
+	for _, p := range []string{"/v1/audio/speech", "/api/generate", "/api/sessions", "/v1"} {
+		if root, ok := strings.CutSuffix(base, p); ok {
+			return root
+		}
+	}
+	return base
 }
 
 func generateLocalMusic(ctx context.Context, base string, req *musicGenAPIReq) ([]Audio, string, error) {
@@ -1810,25 +1884,27 @@ func generateLocalMusic(ctx context.Context, base string, req *musicGenAPIReq) (
 	}
 
 	// Poll ACE Music async session until complete.
-	sessionURL := strings.TrimSuffix(base, "/api/sessions") + "/api/sessions/" + url.PathEscape(reply.sessionID)
+	sessionURL := musicServerRoot(base) + "/api/sessions/" + url.PathEscape(reply.sessionID)
 	cur := reply
+	pctx, cancel := context.WithTimeoutCause(ctx, musicPollTimeout, fmt.Errorf("the music server did not finish within %s", musicPollTimeout))
+	defer cancel()
 	for !isMusicSessionDone(cur.status) {
 		timer := time.NewTimer(musicPollInterval)
 		select {
-		case <-ctx.Done():
+		case <-pctx.Done():
 			timer.Stop()
-			return nil, "", ctx.Err()
+			return nil, "", context.Cause(pctx)
 		case <-timer.C:
 		}
-		greq, err := http.NewRequestWithContext(ctx, http.MethodGet, sessionURL, nil)
+		greq, err := http.NewRequestWithContext(pctx, http.MethodGet, sessionURL, nil)
 		if err != nil {
 			return nil, "", err
 		}
 		greq.Header.Set("Accept", "application/json")
 		gresp, err := localAPIClient.Do(greq)
 		if err != nil {
-			if ctx.Err() != nil {
-				return nil, "", ctx.Err()
+			if pctx.Err() != nil {
+				return nil, "", context.Cause(pctx)
 			}
 			return nil, "", fmt.Errorf("lost connection to music server while polling: %w", err)
 		}
@@ -1837,9 +1913,12 @@ func generateLocalMusic(ctx context.Context, base string, req *musicGenAPIReq) (
 			gresp.Body.Close()
 			return nil, "", err
 		}
-		next, err := parseMusicReply(ctx, base, gresp)
+		next, err := parseMusicReply(pctx, base, gresp)
 		gresp.Body.Close()
 		if err != nil {
+			if pctx.Err() != nil {
+				return nil, "", context.Cause(pctx)
+			}
 			return nil, "", err
 		}
 		if next.model == "" {

@@ -411,13 +411,14 @@ func normalize(v []float32) {
 	}
 }
 
-// localEmbedder resolves a provider and insists it is local and can embed.
-func (a *App) localEmbedder(id string) (Embedder, ProviderConfig, error) {
+// localEmbedder resolves a provider and insists that it and the model are local
+// and that it can embed.
+func (a *App) localEmbedder(ctx context.Context, id, model string) (Embedder, ProviderConfig, error) {
 	prov, cfg, err := a.reg.Get(providerID(id))
 	if err != nil {
 		return nil, cfg, err
 	}
-	if !cfg.isLocal() {
+	if cfg = a.reg.forModel(ctx, cfg, model); !cfg.isLocal() {
 		return nil, cfg, errors.New("documents are embedded with a local model only — pick a local provider")
 	}
 	emb, ok := prov.(Embedder)
@@ -470,7 +471,7 @@ func (a *App) ragAdd(w http.ResponseWriter, r *http.Request) {
 	dim := 0
 	provID := ""
 	if req.Model != "" {
-		emb, cfg, err := a.localEmbedder(req.Provider)
+		emb, cfg, err := a.localEmbedder(r.Context(), req.Provider, req.Model)
 		if err != nil {
 			jsonErr(w, http.StatusBadRequest, err.Error())
 			return
@@ -545,7 +546,7 @@ func (a *App) ragTest(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, 1<<10, &req) {
 		return
 	}
-	emb, _, err := a.localEmbedder(req.Provider)
+	emb, _, err := a.localEmbedder(r.Context(), req.Provider, req.Model)
 	if err != nil {
 		jsonErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -840,7 +841,7 @@ func (a *App) ragSearch(ctx context.Context, query string, k int, docIDs []strin
 		embCtx, cancel := context.WithTimeout(ctx, 60*time.Second) // a stalled embedder must not hang the chat
 		defer cancel()
 		for _, docs := range groups {
-			emb, _, err := a.localEmbedder(docs[0].Provider)
+			emb, _, err := a.localEmbedder(embCtx, docs[0].Provider, docs[0].Model)
 			if err != nil {
 				notes = append(notes, err.Error())
 				continue

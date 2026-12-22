@@ -106,7 +106,7 @@ Closing the desktop window hides it to the tray.
 | `-no-browser` | off | Don't open a browser |
 | `-no-llama` | off | Don't auto-start `llama-server` |
 | `-lan` | off | Allow other devices, with an access key |
-| `-lan-cloud` | off | With `-lan`, also allow cloud providers |
+| `-lan-cloud` | off | With `-lan`, also allow cloud providers and Ollama's cloud models |
 | `-allow-mcp-edit` | off | Skip the OS confirmation when adding or editing MCP commands |
 | `-version` | | Print the version |
 

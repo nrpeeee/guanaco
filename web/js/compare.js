@@ -66,7 +66,7 @@ export function renderUser(el, m) {
 
 function statsLine(m) {
   const s = m.stats, bits = [];
-  const prov = m.provider || 'ollama', local = isLocal(prov);
+  const prov = m.provider || 'ollama', local = isLocal(prov, m.model);
   if (m.model) bits.push(m.model);
   if (prov !== 'ollama') bits.push(provName(prov));
   if (s?.eval_count) bits.push(`${s.eval_count} tok`);
@@ -194,7 +194,7 @@ export function renderAssistant(el, m, host) {
 
   const told = renderActivity(el, m, host); // thinking and tools
   p.status.innerHTML = told ? '' : m.status ? `<div class="meta-status"><span class="spinner"></span><span class="shimmer">${esc(m.status)}</span></div>`
-    : (streaming && !content && !thinking ? `<div class="meta-status"><span class="spinner"></span>${m.provider && !isLocal(m.provider) ? `<span class="shimmer">Waiting for ${esc(provName(m.provider))}…</span>` : ''}</div>` : '');
+    : (streaming && !content && !thinking ? `<div class="meta-status"><span class="spinner"></span>${m.provider && !isLocal(m.provider, m.model) ? `<span class="shimmer">Waiting for ${esc(provName(m.provider))}…</span>` : ''}</div>` : '');
 
   // Markdown parse + syntax highlighting is by far the most expensive work
   // here, and it used to run on every animation frame for the whole message,
@@ -239,7 +239,7 @@ export function renderAssistant(el, m, host) {
       const key = `${m.provider || 'ollama'}|${m.model}`;
       if (p.head.dataset.k !== key) {
         p.head.dataset.k = key;
-        p.head.innerHTML = `${modelIcon(m.model)}<span class="msg-model">${esc(m.model)}</span>${m.provider && !isLocal(m.provider) ? `<span class="msg-prov">${esc(provName(m.provider))}</span>` : ''}`;
+        p.head.innerHTML = `${modelIcon(m.model)}<span class="msg-model">${esc(m.model)}</span>${m.provider && !isLocal(m.provider, m.model) ? `<span class="msg-prov">${esc(provName(m.provider))}</span>` : ''}`;
       }
       p.head.classList.remove('hidden');
     } else {
@@ -248,7 +248,7 @@ export function renderAssistant(el, m, host) {
   }
   if (host) {
     const picked = host.cols[host.pick] === m;
-    p.head.innerHTML = `${m.model ? modelIcon(m.model) : ''}<span class="cmp-model">${esc(m.model || '')}</span><span class="cmp-prov">${esc(provName(m.provider))}${isLocal(m.provider) ? '' : ' · cloud'}</span>${picked ? `<span class="cmp-badge">${ic('check')}Using this</span>` : ''}`;
+    p.head.innerHTML = `${m.model ? modelIcon(m.model) : ''}<span class="cmp-model">${esc(m.model || '')}</span><span class="cmp-prov">${esc(provName(m.provider))}${isLocal(m.provider, m.model) ? '' : ' · cloud'}</span>${picked ? `<span class="cmp-badge">${ic('check')}Using this</span>` : ''}`;
     el.classList.toggle('picked', picked);
     const canPick = !streaming && S.chat?.messages.at(-1) === host && !S.streams.has(S.chat.id);
     p.pick.classList.toggle('hidden', !canPick || picked);

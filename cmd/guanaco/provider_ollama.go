@@ -24,6 +24,7 @@ type ollamaProvider struct {
 type ollamaModelMeta struct {
 	caps     []string
 	imageGen bool
+	remote   bool // runs on another host (ollama.com); this Ollama only passes requests on
 }
 
 var (
@@ -87,7 +88,8 @@ func (p *ollamaProvider) modelMeta(ctx context.Context, model string) (ollamaMod
 			Family   string   `json:"family"`
 			Families []string `json:"families"`
 		} `json:"details"`
-		ModelInfo map[string]any `json:"model_info"`
+		ModelInfo  map[string]any `json:"model_info"`
+		RemoteHost string         `json:"remote_host"`
 	}
 	// Only a good answer is remembered: a 500 while the model loads, or a 404
 	// before it is pulled, must not switch thinking off until restart.
@@ -98,6 +100,7 @@ func (p *ollamaProvider) modelMeta(ctx context.Context, model string) (ollamaMod
 	meta = ollamaModelMeta{
 		caps:     s.Capabilities,
 		imageGen: isOllamaImageGen(s.Capabilities, s.Details.Family, s.Details.Families, arch),
+		remote:   s.RemoteHost != "",
 	}
 	ollamaCapsMu.Lock()
 	ollamaCaps[p.base+"|"+model] = meta
@@ -155,7 +158,7 @@ func (p *ollamaProvider) Models(ctx context.Context) ([]ModelEntry, error) {
 	}
 	out := make([]ModelEntry, len(tags.Models))
 	for i, m := range tags.Models {
-		out[i] = ModelEntry{Provider: p.id, ID: m.Name, Name: m.Name, Local: true, Size: m.Size, Details: m.Details}
+		out[i] = ModelEntry{Provider: p.id, ID: m.Name, Name: m.Name, Local: !isOllamaCloudName(m.Name), Size: m.Size, Details: m.Details}
 	}
 	// Probe cached /api/show metadata concurrently so image-capable Ollama models
 	// are auto-detected in the catalog without slowing down listing.
@@ -175,6 +178,9 @@ func (p *ollamaProvider) Models(ctx context.Context) ([]ModelEntry, error) {
 					return
 				}
 				if meta, ok := p.modelMeta(showCtx, out[idx].ID); ok {
+					if meta.remote {
+						out[idx].Local = false
+					}
 					if meta.imageGen {
 						out[idx].ImageGen = boolp(true)
 					} else {

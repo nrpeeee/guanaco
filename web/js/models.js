@@ -212,7 +212,7 @@ export async function loadCatalog(fresh = false, { startup = false } = {}) {
   // Never auto-select comfyui (or any image-gen / music-gen model) as the default model.
   if (!curFound || !isEnabledProvider(curP) || curInvalidStartup || preferLlamaUpgrade) {
     const chatSel = S.chat && findModel(S.chat.provider, S.chat.model);
-    const picked = (chatSel && isAutoChatModel(chatSel) && (chatSel.local || !isLocal(curP)) && !preferLlamaUpgrade) ? chatSel : pickDefaultChatModel();
+    const picked = (chatSel && isAutoChatModel(chatSel) && (chatSel.local || !isLocal(curP, curM)) && !preferLlamaUpgrade) ? chatSel : pickDefaultChatModel();
     if (picked) {
       const was = (!startup && curM && !isNonChatProvider(curP) && isTextChatModel(curP, curM) && !bootAutoSelected)
         ? `${curM} (${provName(curP)})` : '';
@@ -222,13 +222,13 @@ export async function loadCatalog(fresh = false, { startup = false } = {}) {
       bootAutoSelected = true;
       saveSettings();
       if (was && (picked.provider !== curP || picked.id !== curM)) toast(`${was} isn't available — switched to ${picked.local ? 'local ' : ''}${picked.id}`);
-    } else if (curInvalidStartup || isNonChatProvider(curP) || !isEnabledProvider(curP) || isLocal(curP)) {
+    } else if (curInvalidStartup || isNonChatProvider(curP) || !isEnabledProvider(curP) || isLocal(curP, curM)) {
       const repairedBad = isNonChatProvider(curP) || (curM && !isTextChatModel(curP, curM));
       if (isNonChatProvider(curP) || !isEnabledProvider(curP)) {
         S.settings.provider = llamaProv ? llamaProv.id : 'ollama';
       }
       // Remembered, so it is selected again once its server is up.
-      if (curM && isLocal(curP) && isTextChatModel(curP, curM)) S.settings.lastLocal = { provider: curP, model: curM };
+      if (curM && isLocal(curP, curM) && isTextChatModel(curP, curM)) S.settings.lastLocal = { provider: curP, model: curM };
       S.settings.model = '';
       if (repairedBad) saveSettings();
     }
@@ -386,7 +386,7 @@ export function findModelForNeeds({ image = false, audio = false } = {}) {
   const score = m => (m.provider === cur ? 4 : 0) + (m.local ? 2 : 0) + (m.vision === true || m.audio === true ? 1 : 0);
   candidates.sort((a, b) => score(b) - score(a));
   const local = candidates.find(m => m.local) || null;
-  const sameCloud = !isLocal(cur) ? (candidates.find(m => !m.local && m.provider === cur) || null) : null;
+  const sameCloud = !isLocal(cur, currentModel()) ? (candidates.find(m => !m.local && m.provider === cur) || null) : null;
   const cloud = candidates.find(m => !m.local) || null;
   return { local, sameCloud, cloud };
 }
@@ -444,7 +444,7 @@ export function renderStatus() {
 
 export async function updateModelUI() {
   renderStatus();
-  const prov = curProv(), model = currentModel(), local = isLocal(prov);
+  const prov = curProv(), model = currentModel(), local = isLocal(prov, model);
   const entry = findModel(prov, model);
   const imgModel = isImageModel(prov, model);
   const musModel = isMusicModel(prov, model);
@@ -456,7 +456,7 @@ export async function updateModelUI() {
   $('#modelCloud').classList.toggle('hidden', local || !model);
   $('#composer').classList.toggle('cloud', !local && !!model);
   $('#disclaimer').innerHTML = !local && model
-    ? `${ic('cloud')} Messages in this chat are sent to <b>${esc(provName(prov))}</b>. Ollama models never leave your PC.`
+    ? `${ic('cloud')} Messages in this chat are sent to <b>${esc(provName(prov))}</b>. Local models never leave your PC.`
     : musModel
       ? 'Local music generation — describe music to generate, or use <code>/music</code> with <code>--duration</code> / <code>--seed</code>.'
       : imgModel
@@ -524,7 +524,7 @@ export function renderModelList() {
         : mods.includes('image-gen') ? 'image-gen'
           : mods.filter(x => x !== 'text').join(' · ');
       const sub = m.local && p.kind === 'ollama' ? [modTag, d.parameter_size, d.quantization_level, fmtBytes(m.size)].filter(Boolean).join(' · ')
-        : [modTag, m.name !== m.id ? m.id : '', m.thinking ? 'thinking' : '', m.context ? fmtCtx(m.context) + ' ctx' : ''].filter(Boolean).join(' · ');
+        : [p.local && !m.local ? 'cloud' : '', modTag, m.name !== m.id ? m.id : '', m.thinking ? 'thinking' : '', m.context ? fmtCtx(m.context) + ' ctx' : ''].filter(Boolean).join(' · ');
       html += `<button type="button" class="mm-item${sel ? ' sel' : ''}" data-prov="${esc(m.provider)}" data-model="${esc(m.id)}">
         <div class="mm-top">${modelIcon(m.id, m.name)}<span class="mm-name">${esc(m.name || m.id)}</span>${sel ? `<span class="check-ic">${ic('check')}</span>` : ''}</div>
         ${sub ? `<span class="mm-sub">${esc(sub)}</span>` : ''}</button>`;
@@ -546,7 +546,7 @@ export function renderModelList() {
 export function selectModel(provider, model) {
   userSelectedModel = true;
   bootAutoSelected = false;
-  const wasLocal = isLocal(curProv()), nowLocal = isLocal(provider);
+  const wasLocal = isLocal(curProv(), currentModel()), nowLocal = isLocal(provider, model);
   S.settings.provider = provider; S.settings.model = model;
   if (nowLocal && isTextChatModel(provider, model)) S.settings.lastLocal = { provider, model };
   saveSettings();

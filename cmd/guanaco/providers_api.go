@@ -37,7 +37,7 @@ func (a *App) view(c ProviderConfig) providerView {
 	if key != "" {
 		v.KeyHint = keyHint(key)
 	}
-	if a.allowLAN && !a.reg.lanCloud && !c.isLocal() {
+	if a.allowLAN && !a.reg.lanCloud && c.Kind != "ollama" && !c.isLocal() {
 		v.Blocked = "blocked in -lan mode"
 	}
 	return v
@@ -257,7 +257,10 @@ func (a *App) catalog(w http.ResponseWriter, r *http.Request) {
 			errs[c.ID] = res.err.Error()
 		}
 		for _, m := range res.models {
-			m.Local = c.isLocal()
+			if c.Kind == "ollama" && !m.Local && a.reg.lanNoCloud() {
+				continue // would be refused: see GetModel
+			}
+			m.Local = c.isLocal() && (m.Local || c.Kind != "ollama") // Ollama says which of its models are in the cloud
 			models = append(models, m)
 		}
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"os"
 	"sort"
@@ -139,31 +140,77 @@ func (a *App) mcpCall(w http.ResponseWriter, r *http.Request) {
 // compromised page from quietly registering a program to run. So the dialog
 // must show everything that decides what runs: every argument as its own
 // quoted item (a newline in an argument cannot forge dialog text, and
-// "a b" as one argument is told apart from two), every environment variable
-// by name, and the full value of variables that can make a program load other
-// code. Anything shortened is said to be shortened.
+// "a b" as one argument is told apart from two) and every environment variable
+// with its value. No list of dangerous variables can be complete, so a value is
+// hidden only when its variable is known to be harmless, or when it looks like a
+// secret, which the prompt then says. Anything shortened is said to be shortened.
 
 const (
 	mcpPromptMaxArgs  = 24  // arguments listed one by one
 	mcpPromptMaxValue = 300 // characters shown of one command, argument or value
 )
 
-// riskyEnvVar reports whether setting name can make a program load or run
-// code other than what the command line names.
+// riskyEnvVar reports whether setting name is known to make a program load or
+// run code other than what the command line names. It only decides what gets a
+// ⚠ and is never masked: values of other variables are shown too.
 func riskyEnvVar(name string) bool {
 	n := strings.ToUpper(name) // Windows names are case-insensitive
 	switch n {
 	case "PATH", "PATHEXT", "COMSPEC", "SHELL", "BASH_ENV", "ENV", "ZDOTDIR",
 		"NODE_PATH", "ELECTRON_RUN_AS_NODE", "PERL5LIB", "PERLLIB", "RUBYLIB", "CLASSPATH",
-		"GIT_SSH", "GIT_SSH_COMMAND", "GIT_EXEC_PATH", "EDITOR", "VISUAL", "PAGER":
+		"GIT_SSH", "GIT_SSH_COMMAND", "GIT_EXEC_PATH", "GIT_ASKPASS", "SSH_ASKPASS", "EDITOR", "VISUAL", "PAGER", "BROWSER",
+		"PHPRC", "PHP_INI_SCAN_DIR", "GCONV_PATH", "BUNDLE_GEMFILE", "BUNDLE_PATH",
+		"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA":
 		return true
 	}
-	for _, p := range []string{"LD_", "DYLD_", "PYTHON", "NPM_CONFIG_", "UV_", "PIP_"} {
+	for _, p := range []string{"LD_", "DYLD_", "PYTHON", "NPM_CONFIG_", "UV_", "PIP_", "LUA_", "GIT_CONFIG", "OPENSSL_", "GEM_", "XDG_"} {
 		if strings.HasPrefix(n, p) {
 			return true
 		}
 	}
 	return strings.HasSuffix(n, "_OPTIONS") || strings.HasSuffix(n, "_OPTS") || strings.HasSuffix(n, "OPT")
+}
+
+// harmlessEnvVar reports whether name is known to change only output or locale.
+func harmlessEnvVar(name string) bool {
+	n := strings.ToUpper(name)
+	switch n {
+	case "LANG", "LANGUAGE", "TZ", "CI", "NO_COLOR", "FORCE_COLOR", "LOG_LEVEL":
+		return true
+	}
+	return strings.HasPrefix(n, "LC_")
+}
+
+// secretEnvVar reports whether a variable looks like it holds a credential, by
+// its name and by a value that is one plain token. An absolute path, a command or code
+// is never taken for a secret, so naming a variable X_TOKEN does not hide one.
+func secretEnvVar(name, value string) bool {
+	n := strings.ToUpper(name)
+	named := false
+	for _, s := range []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "API_KEY", "APIKEY", "ACCESS_KEY", "SECRET_KEY"} {
+		named = named || strings.HasSuffix(n, s)
+	}
+	if !named || riskyEnvVar(name) || value == "" || strings.ContainsAny(value[:1], "/.~-") {
+		return false
+	}
+	for _, r := range value {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_.+/=", r)) {
+			return false
+		}
+	}
+	return true
+}
+
+// zenityText protects text for zenity, which expands backslash escapes even with
+// --no-markup: a quoted "\n" would become a real line break.
+func zenityText(s string) string { return strings.ReplaceAll(s, `\`, `\\`) }
+
+// kdialogText protects text for kdialog, which renders anything that looks like
+// HTML and expands backslash escapes. Whether plain text counts as HTML is a
+// guess Qt makes, so the message is always HTML, with everything in it escaped.
+func kdialogText(s string) string {
+	s = strings.NewReplacer(`\`, "&#92;", "  ", "&nbsp; ", "\n", "<br/>").Replace(html.EscapeString(s))
+	return "<qt>" + s + "</qt>"
 }
 
 // quoteClip quotes s Go-style (control characters and newlines are escaped)
@@ -211,26 +258,43 @@ func formatMCPConfirmPrompt(c mcpCfg, isNew bool) string {
 	for k := range c.Env {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	sort.Slice(keys, func(i, j int) bool { // known risky ones first, where they can't be overlooked
+		if ri, rj := riskyEnvVar(keys[i]), riskyEnvVar(keys[j]); ri != rj {
+			return ri
+		}
+		return keys[i] < keys[j]
+	})
 	fmt.Fprintf(&sb, "\n\nEnvironment variables (%d):", len(keys))
 	if len(keys) == 0 {
 		sb.WriteString(" none")
 	}
-	risky := false
+	risky, masked := false, false
 	for _, k := range keys {
 		kq, cut := quoteClip(k, 80)
 		note(cut)
-		if riskyEnvVar(k) {
-			risky = true
+		n := utf8.RuneCountInString(c.Env[k])
+		switch {
+		case harmlessEnvVar(k):
+			fmt.Fprintf(&sb, "\n  %s (harmless setting, %d characters)", kq, n)
+		case secretEnvVar(k, c.Env[k]):
+			masked = true
+			fmt.Fprintf(&sb, "\n  🔒 %s (value hidden, %d characters)", kq, n)
+		default:
+			mark := ""
+			if riskyEnvVar(k) {
+				risky = true
+				mark = "⚠ "
+			}
 			v, cut := quoteClip(c.Env[k], mcpPromptMaxValue)
 			note(cut)
-			fmt.Fprintf(&sb, "\n  ⚠ %s = %s", kq, v)
-		} else {
-			fmt.Fprintf(&sb, "\n  %s (value hidden, %d characters)", kq, utf8.RuneCountInString(c.Env[k]))
+			fmt.Fprintf(&sb, "\n  %s%s = %s", mark, kq, v)
 		}
 	}
 	if risky {
 		sb.WriteString("\n\n⚠ Variables marked ⚠ can make the program load or run other code.")
+	}
+	if masked {
+		sb.WriteString("\n\n🔒 Values marked 🔒 look like passwords or keys, so they are hidden. If you did not enter them yourself, choose No / Cancel.")
 	}
 	if partial {
 		sb.WriteString("\n\nPart of this configuration is not shown in full. If you did not just enter it yourself, choose No / Cancel.")

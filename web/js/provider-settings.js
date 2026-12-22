@@ -14,8 +14,11 @@ export const provName = id => {
   if (id === 'comfyui') return provById(id)?.name || 'ComfyUI';
   return provById(id)?.name || (id === 'ollama' || !id ? 'Ollama' : id);
 };
-export const isLocal = id => {
+// With a model, also whether that model runs here: Ollama passes its cloud models on to ollama.com.
+export const isLocal = (id, model) => {
   if (id === 'local-image' || id === 'local-music') return true;
+  if (model && (provById(id)?.kind || id || 'ollama') === 'ollama'
+    && (/:(.*-)?cloud$/i.test(model) || S.models.find(m => m.provider === (id || 'ollama') && m.id === model)?.local === false)) return false;
   const p = provById(id); return p ? p.local : (!id || id === 'ollama' || id === 'comfyui');
 };
 export const provParams = id => {

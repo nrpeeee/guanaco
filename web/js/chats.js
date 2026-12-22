@@ -122,7 +122,7 @@ export async function compactChat(chat) {
   }
   const provider = curProv(), model = currentModel();
   if (!model) { toast('Pick a model first', true); return null; }
-  if (!isLocal(provider) && !S.settings.cloudHelpers) {
+  if (!isLocal(provider, model) && !S.settings.cloudHelpers) {
     toast('Enable “Helper requests to cloud models” in Providers to compact cloud chats', true);
     return null;
   }

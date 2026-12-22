@@ -105,7 +105,7 @@ func run() error {
     noBrowser := flag.Bool("no-browser", false, "don't open the browser on start")
 	browserMode := flag.String("browser", defaultBrowserMode(), "how to open the UI: app (frameless Chromium window) or tab (default browser)")
 	allowLAN := flag.Bool("lan", false, "let other devices on the network use Guanaco with the access key shown at startup (plain http, so only on trusted networks; cloud providers are blocked)")
-	lanCloud := flag.Bool("lan-cloud", false, "with -lan, also allow cloud providers (anyone with the access key can spend your API credits)")
+	lanCloud := flag.Bool("lan-cloud", false, "with -lan, also allow cloud providers and Ollama's cloud models (anyone with the access key can spend your API credits)")
 	allowMCPEdit := flag.Bool("allow-mcp-edit", false, "allow adding or editing MCP server commands without an OS confirmation dialog")
 	noLlama := flag.Bool("no-llama", false, "don't auto-start llama-server when the llama.cpp provider is enabled")
 	showVersion := flag.Bool("version", false, "print the version and exit")

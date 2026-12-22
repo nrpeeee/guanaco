@@ -293,15 +293,28 @@ type ProviderConfig struct {
 	Name    string `json:"name"`
 	BaseURL string `json:"base_url,omitempty"` // empty = kind default
 	Enabled bool   `json:"enabled"`
+
+	oll        *OllamaRef // where Ollama is now; set by the Registry on the ollama entry
+	cloudModel bool       // about a model that Ollama passes on to its cloud: see Registry.forModel
 }
 
 func (c ProviderConfig) spec() kindSpec { return kinds[c.Kind] }
 
 // isLocal is decided by where the endpoint lives (see netsafe.go), never by a
 // flag the client sends: for user-configurable endpoints it is true only when
-// the base URL's host is loopback, link-local or private.
+// the base URL's host is loopback, link-local or private. Ollama's address comes
+// from -ollama, OLLAMA_HOST or detection, and may name a remote host too. Whether
+// text for one model stays local also depends on the model: see Registry.forModel.
 func (c ProviderConfig) isLocal() bool {
+	if c.cloudModel {
+		return false
+	}
 	switch c.Kind {
+	case "ollama":
+		if c.oll != nil {
+			return baseIsLocal(c.oll.Get())
+		}
+		return baseIsLocal(c.base())
 	case "openai-compatible", "llamacpp", "comfyui":
 		return baseIsLocal(c.base())
 	}
@@ -358,6 +371,56 @@ func NewRegistry(dataDir string, oll *OllamaRef, creds *CredStore, lan, lanCloud
 	return r, nil
 }
 
+// isOllamaCloudName reports whether name has one of the tags of the models that
+// run on ollama.com, such as "kimi-k2:cloud" and "gpt-oss:120b-cloud".
+func isOllamaCloudName(name string) bool {
+	_, tag, _ := strings.Cut(strings.ToLower(strings.TrimSpace(name)), ":")
+	return tag == "cloud" || strings.HasSuffix(tag, "-cloud")
+}
+
+// forModel narrows c to one of its models, so that isLocal is false for a model
+// a local Ollama only passes on to ollama.com. The name tells for the published
+// ones; Ollama itself is asked too, as a copy can have any name.
+func (r *Registry) forModel(ctx context.Context, c ProviderConfig, model string) ProviderConfig {
+	// For a remote Ollama only the -lan rule below still depends on the model.
+	if c.Kind != "ollama" || !c.isLocal() && !r.lanNoCloud() {
+		return c
+	}
+	c.cloudModel = isOllamaCloudName(model)
+	if !c.cloudModel && strings.TrimSpace(model) != "" {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		meta, ok := (&ollamaProvider{id: c.ID, base: r.oll.Get()}).modelMeta(ctx, model)
+		c.cloudModel = ok && meta.remote
+	}
+	return c
+}
+
+// lanNoCloud reports whether people on the network may use local models only.
+func (r *Registry) lanNoCloud() bool { return r.lan && !r.lanCloud }
+
+// GetModel is Get for a request to one model: the config is narrowed to it (see
+// forModel), and Ollama's cloud models are refused where cloud providers are.
+func (r *Registry) GetModel(ctx context.Context, id, model string) (Provider, ProviderConfig, error) {
+	p, c, err := r.Get(id)
+	if err != nil {
+		return nil, c, err
+	}
+	c = r.forModel(ctx, c, model)
+	if c.cloudModel && r.lanNoCloud() {
+		return nil, c, fmt.Errorf("%s runs in Ollama's cloud and is blocked while Guanaco runs with -lan (anyone on the network could use up your Ollama account); restart with -lan-cloud to allow it", model)
+	}
+	return p, c, nil
+}
+
+// bind gives the ollama entry the live Ollama address, which isLocal needs.
+func (r *Registry) bind(c ProviderConfig) ProviderConfig {
+	if c.Kind == "ollama" {
+		c.oll = r.oll
+	}
+	return c
+}
+
 func (r *Registry) find(id string) int {
 	for i, c := range r.cfgs {
 		if c.ID == id {
@@ -379,7 +442,7 @@ func (r *Registry) Config(id string) (ProviderConfig, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if i := r.find(id); i >= 0 {
-		return r.cfgs[i], true
+		return r.bind(r.cfgs[i]), true
 	}
 	return ProviderConfig{}, false
 }
@@ -387,7 +450,11 @@ func (r *Registry) Config(id string) (ProviderConfig, bool) {
 func (r *Registry) Configs() []ProviderConfig {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return append([]ProviderConfig(nil), r.cfgs...)
+	out := make([]ProviderConfig, len(r.cfgs))
+	for i, c := range r.cfgs {
+		out[i] = r.bind(c)
+	}
+	return out
 }
 
 func (r *Registry) Update(id string, fn func(*ProviderConfig) error) (ProviderConfig, error) {
@@ -397,7 +464,7 @@ func (r *Registry) Update(id string, fn func(*ProviderConfig) error) (ProviderCo
 	if i < 0 {
 		return ProviderConfig{}, errNoProvider
 	}
-	c := r.cfgs[i]
+	c := r.bind(r.cfgs[i])
 	if err := fn(&c); err != nil {
 		return ProviderConfig{}, err
 	}
@@ -479,7 +546,8 @@ func (r *Registry) build(c ProviderConfig, requireEnabled bool) (Provider, Provi
 	if requireEnabled && !c.Enabled {
 		return nil, c, fmt.Errorf("%s is disabled — enable it under Providers", c.Name)
 	}
-	if r.lan && !r.lanCloud && !c.isLocal() {
+	// A remote Ollama was named by whoever started Guanaco and spends no API credits.
+	if r.lanNoCloud() && c.Kind != "ollama" && !c.isLocal() {
 		return nil, c, fmt.Errorf("%s is blocked while Guanaco runs with -lan (anyone on the network could spend your API credits); restart with -lan-cloud to allow it", c.Name)
 	}
 	if err := validProviderBase(c.Kind, c.BaseURL); err != nil {
@@ -514,7 +582,7 @@ func (r *Registry) build(c ProviderConfig, requireEnabled bool) (Provider, Provi
 // Models lists a provider's models, caching remote catalogs for a few minutes.
 func (r *Registry) Models(ctx context.Context, c ProviderConfig, fresh bool) ([]ModelEntry, error) {
 	ttl := 10 * time.Minute
-	if c.isLocal() {
+	if c.Kind == "ollama" || c.isLocal() { // its models come and go with pull and delete
 		ttl = 0
 	}
 	if !fresh && ttl > 0 {

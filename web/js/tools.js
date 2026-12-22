@@ -1,8 +1,8 @@
 // MCP tools: servers, approval cards, running calls
 import { saveChat } from './chats.js';
 import { refreshMsg } from './compare.js';
-import { curProv } from './models.js';
-import { provById } from './provider-settings.js';
+import { curProv, currentModel } from './models.js';
+import { isLocal, provById } from './provider-settings.js';
 import { codeBlock } from './markdown.js';
 import { scrollToBottom } from './render.js';
 import { S, setSetting } from './state.js';
@@ -10,8 +10,8 @@ import { $, api, ask, esc, ic, toast } from './util.js';
 
 // ───────────────────────── tools (MCP) ─────────────────────────
 const TOOL_KINDS = ['ollama', 'llamacpp', 'openai-compatible'];
-const toolsSupported = prov => { const p = provById(prov); return !!p && p.local && TOOL_KINDS.includes(p.kind); };
-export const toolsActive = (prov = curProv()) => S.settings.toolsOn && toolsSupported(prov) && S.mcp.servers.some(s => s.enabled);
+const toolsSupported = (prov, model) => { const p = provById(prov); return !!p && isLocal(prov, model) && TOOL_KINDS.includes(p.kind); };
+export const toolsActive = (prov = curProv(), model = currentModel()) => S.settings.toolsOn && toolsSupported(prov, model) && S.mcp.servers.some(s => s.enabled);
 const srvName = id => S.mcp.servers.find(s => s.id === id)?.name || id;
 // "Always allow" grants are per tool AND tied to the server's current command line (its fingerprint),
 // so reconfiguring a server revokes them. A server's own readOnlyHint is only a label, never a permission.
@@ -44,7 +44,7 @@ export async function loadMcp() {
 }
 export function updateToolsUI() {
   const b = $('#toolsToggle'); if (!b) return;
-  b.classList.toggle('hidden', !toolsSupported(curProv()) || S.mcp.locked);
+  b.classList.toggle('hidden', !toolsSupported(curProv(), currentModel()) || S.mcp.locked);
   b.classList.toggle('on', toolsActive());
 }
 

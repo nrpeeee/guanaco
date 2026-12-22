@@ -126,7 +126,7 @@ export function setDefaultSystem(text) {
 // A profile = a preset plus optional defaults. The model is only auto-selected if it is local (never silently go to the cloud).
 export function applyProfile(p) {
   if (!p) return;
-  if (p.model && isLocal(p.model.provider) && findModel(p.model.provider, p.model.id)) {
+  if (p.model && isLocal(p.model.provider, p.model.id) && findModel(p.model.provider, p.model.id)) {
     if (!(S.streams.size && S.chat && S.streams.has(S.chat.id)) && (p.model.provider !== curProv() || p.model.id !== currentModel())) selectModel(p.model.provider, p.model.id);
   } else if (p.model) toast(`${p.model.id} isn't available — keeping the current model`);
 }

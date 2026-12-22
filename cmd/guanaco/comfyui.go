@@ -31,7 +31,14 @@ const (
 	comfyACEStepModelID = "ace-step-1.5"
 )
 
-var comfyPollInterval = 500 * time.Millisecond
+var (
+	comfyPollInterval = 500 * time.Millisecond
+	comfyJobTimeout   = time.Hour        // one queued prompt, waiting in ComfyUI's queue included
+	comfyStopTimeout  = 10 * time.Second // for ComfyUI to drop a cancelled prompt
+)
+
+// comfyQueueCheckEvery is how many history polls pass between looks at the queue.
+const comfyQueueCheckEvery = 4
 
 // comfyProvider exposes ComfyUI's built-in workflows (Z-Image-Turbo and
 // ACE-Step 1.5) in the unified provider registry and model catalog.
@@ -782,6 +789,9 @@ func (m *comfyManager) runComfyWorkflow(
 	files, didCrash, err := m.pollComfyHistory(ctx, root, qResp.PromptID, outputKind)
 	if didCrash {
 		crashed = true
+	} else if err != nil {
+		// Stopped or given up on: ComfyUI must be off the GPU before the job slot is released.
+		cancelComfyPrompt(root, qResp.PromptID)
 	}
 	if err != nil {
 		return nil, err
@@ -810,10 +820,81 @@ type comfyHistoryEntry struct {
 	} `json:"status"`
 }
 
+// comfyQueueState reports whether a prompt is running or waiting in ComfyUI.
+// ok is false when the queue could not be read.
+func comfyQueueState(ctx context.Context, root, promptID string) (running, pending, ok bool) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, root+"/queue", nil)
+	if err != nil {
+		return false, false, false
+	}
+	resp, err := localAPIClient.Do(req)
+	if err != nil {
+		return false, false, false
+	}
+	defer resp.Body.Close()
+	// Each item is [number, prompt_id, workflow, …].
+	var q struct {
+		Running [][]json.RawMessage `json:"queue_running"`
+		Pending [][]json.RawMessage `json:"queue_pending"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&q) != nil || q.Running == nil || q.Pending == nil {
+		return false, false, false
+	}
+	holds := func(items [][]json.RawMessage) bool {
+		for _, it := range items {
+			var id string
+			if len(it) > 1 && json.Unmarshal(it[1], &id) == nil && id == promptID {
+				return true
+			}
+		}
+		return false
+	}
+	return holds(q.Running), holds(q.Pending), true
+}
+
+// cancelComfyPrompt takes a prompt out of ComfyUI's queue, interrupts it if it
+// is running, and waits briefly for it to stop. It has its own context, since
+// the caller's is usually the one that was cancelled.
+func cancelComfyPrompt(root, promptID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), comfyStopTimeout)
+	defer cancel()
+	post := func(path string, body any) {
+		resp, err := postJSONWith(ctx, localAPIClient, root+path, body, nil)
+		if err != nil {
+			log.Printf("comfyui: POST %s%s failed: %v", root, path, err)
+			return
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		resp.Body.Close()
+	}
+	post("/queue", map[string]any{"delete": []string{promptID}})
+	// Older versions ignore prompt_id and interrupt whatever is running, so ask
+	// only when that is this prompt, not one queued from ComfyUI's own page.
+	running, _, ok := comfyQueueState(ctx, root, promptID)
+	if ok && !running {
+		return
+	}
+	post("/interrupt", map[string]string{"prompt_id": promptID})
+	for ok && running {
+		select {
+		case <-ctx.Done():
+			log.Printf("comfyui: prompt %s is still running after it was interrupted", promptID)
+			return
+		case <-time.After(comfyPollInterval):
+		}
+		running, _, ok = comfyQueueState(ctx, root, promptID)
+	}
+}
+
 func (m *comfyManager) pollComfyHistory(ctx context.Context, root, promptID, outputKind string) ([]comfyOutputFile, bool, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, comfyJobTimeout, fmt.Errorf("ComfyUI did not finish within %s", comfyJobTimeout))
+	defer cancel()
 	histURL := root + "/history/" + url.PathEscape(promptID)
 	procDone := m.processDone()
-	for {
+	missing := 0 // looks in a row that found the prompt neither finished nor queued
+	for poll := 1; ; poll++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, histURL, nil)
 		if err != nil {
 			return nil, false, err
@@ -822,7 +903,7 @@ func (m *comfyManager) pollComfyHistory(ctx context.Context, root, promptID, out
 		resp, err := localAPIClient.Do(req)
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, false, ctx.Err()
+				return nil, false, context.Cause(ctx)
 			}
 			m.resetAfterCrash()
 			if tail := m.logTail(1200); tail != "" {
@@ -854,11 +935,23 @@ func (m *comfyManager) pollComfyHistory(ctx context.Context, root, promptID, out
 			return nil, false, fmt.Errorf("ComfyUI /history error: %w", err)
 		}
 
+		// A prompt removed from the queue in ComfyUI's own page never gets a
+		// history entry. Look twice: it may have finished since the poll above.
+		if missing > 0 || poll%comfyQueueCheckEvery == 0 {
+			if running, pending, ok := comfyQueueState(ctx, root, promptID); ok && !running && !pending {
+				if missing++; missing > 1 {
+					return nil, false, errors.New("the job was removed from ComfyUI's queue before it finished")
+				}
+			} else {
+				missing = 0
+			}
+		}
+
 		timer := time.NewTimer(comfyPollInterval)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, false, ctx.Err()
+			return nil, false, context.Cause(ctx)
 		case <-procDone:
 			timer.Stop()
 			m.resetAfterCrash()

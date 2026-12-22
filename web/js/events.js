@@ -30,7 +30,7 @@ export function updateCmpUI() {
   const cn = S.cmp.model ? (findModel(S.cmp.provider, S.cmp.model)?.name || S.cmp.model) : '';
   $('#cmpName').textContent = cn ? chipName(cn) : 'Pick model';
   $('#cmpModelBtn').title = cn || 'Second model to compare with';
-  const local = !S.cmp.model || isLocal(S.cmp.provider);
+  const local = !S.cmp.model || isLocal(S.cmp.provider, S.cmp.model);
   b.classList.toggle('cloud', !!S.cmp.model && !local);
   const icEl = $('#cmpProvIc');
   if (icEl) {
@@ -44,7 +44,7 @@ export function updateCmpUI() {
 function pickCmpModel(provider, model) {
   if (provider === curProv() && model === currentModel()) { toast('Pick a different model than the main one', true); return; }
   S.cmp.provider = provider; S.cmp.model = model;
-  if (!isLocal(provider)) toast(`${provName(provider)} is a cloud provider — the compared prompt will be sent there`);
+  if (!isLocal(provider, model)) toast(`${isLocal(provider) ? model + ' is a cloud model' : provName(provider) + ' is a cloud provider'} — the compared prompt will be sent there`);
   renderModelList(); updateCmpUI();
 }
 
