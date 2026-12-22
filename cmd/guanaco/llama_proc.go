@@ -278,7 +278,7 @@ func (m *llamaManager) boot(ctx context.Context, dataDir, baseURL string) {
 
 	// Do not bind to rootCtx: main.go cancels rootCtx before srv.Shutdown,
 	// and we want in-flight replies to finish before Stop() terminates it.
-	cmd := exec.Command(exe, args...)
+	cmd := exec.CommandContext(context.Background(), exe, args...) // setProcessGroup sets Cancel
 	cmd.Dir = filepath.Dir(exe)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile

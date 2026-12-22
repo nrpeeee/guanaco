@@ -496,7 +496,7 @@ func TestComfyAutoStartPollsSystemStatsAndStopsCleanly(t *testing.T) {
 	}
 	m.startFn = func(ctx context.Context, exe string, args []string, workDir string, logFile *os.File) (*exec.Cmd, error) {
 		started.Add(1)
-		cmd := exec.Command(os.Args[0], "-test.run=^TestComfyHelperProcess$")
+		cmd := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^TestComfyHelperProcess$")
 		cmd.Env = append(os.Environ(), "GO_WANT_COMFY_HELPER=1")
 		cmd.Stdout = logFile
 		cmd.Stderr = logFile
@@ -877,7 +877,7 @@ func TestComfyUICrashDuringHistoryResetsHandleAndIncludesLogTail(t *testing.T) {
 	defer comfySrv.Close()
 
 	// Spawn a real managed helper process so resetAfterCrash tears it down cleanly.
-	helperCmd := exec.Command(os.Args[0], "-test.run=^TestComfyHelperProcess$")
+	helperCmd := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^TestComfyHelperProcess$")
 	helperCmd.Env = append(os.Environ(), "GO_WANT_COMFY_HELPER=1")
 	hideWindow(helperCmd)
 	setProcessGroup(helperCmd)
@@ -922,7 +922,7 @@ func TestComfyUICrashDuringHistoryResetsHandleAndIncludesLogTail(t *testing.T) {
 	m.probeFn = func(ctx context.Context, baseURL string) bool { return ready.Load() }
 	m.startFn = func(ctx context.Context, exe string, args []string, workDir string, logFile *os.File) (*exec.Cmd, error) {
 		restarted.Add(1)
-		c := exec.Command(os.Args[0], "-test.run=^TestComfyHelperProcess$")
+		c := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^TestComfyHelperProcess$")
 		c.Env = append(os.Environ(), "GO_WANT_COMFY_HELPER=1")
 		c.Stdout = logFile
 		c.Stderr = logFile

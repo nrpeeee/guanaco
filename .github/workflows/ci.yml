@@ -27,7 +27,8 @@ jobs:
       - name: Install desktop dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev libx11-dev
-      - run: go test -tags desktop -race ./...
+      # The Docker and WSL sandbox tests need a real Linux container engine; run them locally.
+      - run: go test -tags desktop -race -skip '^TestSandbox(Docker|WSLC)' ./...
       - run: go vet -tags desktop ./...
       - name: Check JavaScript syntax
         shell: bash

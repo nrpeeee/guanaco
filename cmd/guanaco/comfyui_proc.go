@@ -320,7 +320,7 @@ func (m *comfyManager) EnsureRunning(ctx context.Context, baseURL, customCmd str
 	if m.startFn != nil {
 		cmd, err = m.startFn(ctx, exe, args, workDir, logFile)
 	} else {
-		cmd = exec.Command(exe, args...)
+		cmd = exec.CommandContext(context.Background(), exe, args...) // setProcessGroup sets Cancel
 		cmd.Dir = workDir
 		cmd.Stdout = logFile
 		cmd.Stderr = logFile
