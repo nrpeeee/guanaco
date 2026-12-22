@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#141415">
+<title>Guanaco</title>
+<link rel="icon" href="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<link rel="stylesheet" href="style.css">
+<script src="theme-init.js"></script>
+</head>
+<body>
+<div id="app">
+  <!-- ============ SIDEBAR ============ -->
+  <aside id="sidebar">
+    <div class="sb-top">
+      <div class="brand"><span>Guanaco</span></div>
+      <button class="icon-btn" id="collapseBtn" title="Close sidebar (Ctrl .)" aria-label="Close sidebar" data-icon="panel"></button>
+    </div>
+
+    <button class="new-chat" id="newChatBtn"><span class="plus" data-icon="plus"></span>New chat<kbd>Ctrl ⇧ O</kbd></button>
+
+    <div class="seg" role="tablist" aria-label="Sidebar sections">
+      <button class="seg-btn active" data-tab="chats" role="tab" aria-selected="true" aria-controls="pane-chats"><span data-icon="chat"></span>Chats</button>
+      <button class="seg-btn" data-tab="settings" role="tab" aria-selected="false" aria-controls="pane-settings"><span data-icon="sliders"></span>Settings</button>
+    </div>
+
+    <!-- chats tab -->
+    <section class="sb-pane" id="pane-chats" role="tabpanel">
+      <div class="search-box"><span data-icon="search"></span><input id="chatSearch" placeholder="Search chats" aria-label="Search chats" autocomplete="off"><kbd>Ctrl K</kbd></div>
+      <div id="chatList" class="chat-list"></div>
+    </section>
+
+
+    <div class="sb-foot">
+      <button type="button" class="status" id="ollamaStatus"><span class="dot"></span><span class="txt">Connecting…</span></button>
+      <div class="row">
+        <button class="icon-btn" id="setOpen" title="Model settings" aria-label="Model settings" data-icon="sliders"></button>
+        <button class="icon-btn" id="providersBtn" title="Providers & API keys" aria-label="Providers and API keys" data-icon="plug"></button>
+        <button class="icon-btn" id="ragBtn" title="Documents" aria-label="Documents" data-icon="file"></button>
+        <button class="icon-btn" id="modelsBtn" title="Local models" aria-label="Local models" data-icon="box"></button>
+        <button class="icon-btn" id="prefsBtn" title="Preferences" aria-label="Preferences" data-icon="gear"></button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ============ MODEL SETTINGS DRAWER ============ -->
+  <section class="sb-pane hidden" id="pane-settings" role="tabpanel" aria-label="Model settings">
+    <div class="drawer-head"><h2>Model settings</h2><button type="button" class="icon-btn" id="setClose" aria-label="Close model settings" data-icon="x"></button></div>
+    <div class="drawer-body">
+      <div class="set-group">
+        <div class="set-head">System prompt</div>
+        <div class="row gap">
+          <select id="presetSelect" class="input grow" aria-label="System prompt profile"></select>
+          <button class="icon-btn sm" id="presetSave" title="New profile" aria-label="New profile" data-icon="plus"></button>
+          <button class="icon-btn sm" id="presetEdit" title="Edit profile" aria-label="Edit profile" data-icon="edit"></button>
+          <button class="icon-btn sm" id="presetDel" title="Delete preset" aria-label="Delete preset" data-icon="trash"></button>
+        </div>
+        <textarea id="systemPrompt" class="input mono-ish" rows="5" placeholder="You are a helpful assistant…" aria-label="System prompt"></textarea>
+        <div id="profileInfo" class="hint hidden"></div>
+      </div>
+
+      <div class="set-group">
+        <div class="set-head">Generation <span class="hint" id="paramProv"></span></div>
+        <label class="slider" data-param="temperature"><span>Temperature</span><output id="tempOut"></output><input type="range" id="temperature" min="0" max="2" step="0.05"></label>
+        <label class="slider" data-param="top_p"><span>Top P</span><output id="topPOut"></output><input type="range" id="topP" min="0" max="1" step="0.01"></label>
+        <label class="slider" data-param="top_k"><span>Top K</span><output id="topKOut"></output><input type="range" id="topK" min="1" max="100" step="1"></label>
+        <label class="slider" data-param="repeat_penalty"><span>Repeat penalty</span><output id="repeatOut"></output><input type="range" id="repeatPenalty" min="0.8" max="1.5" step="0.01"></label>
+        <div class="field" data-param="num_ctx"><span>Context window</span>
+          <select id="numCtx" aria-label="Context window" class="input">
+            <option value="0">Model default</option><option value="4096">4K</option><option value="8192">8K</option>
+            <option value="16384">16K</option><option value="32768">32K</option><option value="65536">64K</option><option value="131072">128K</option><option value="262144">256K</option>
+          </select></div>
+        <div class="field" data-param="max_tokens"><span>Max output tokens</span><input id="numPredict" aria-label="Max output tokens" class="input" type="number" min="-1" placeholder="auto"></div>
+        <div class="field" data-param="seed"><span>Seed</span><input id="seed" aria-label="Seed" class="input" type="number" placeholder="random"></div>
+        <div class="field" data-param="keep_alive"><span>Keep model loaded</span>
+          <select id="keepAlive" aria-label="Keep model loaded" class="input"><option value="">Default (5m)</option><option value="30m">30 min</option><option value="2h">2 hours</option><option value="-1">Forever</option><option value="0">Unload after reply</option></select></div>
+        <div class="param-note hidden" id="paramNote"></div>
+        <button class="link-btn" id="resetParams">Reset to defaults</button>
+      </div>
+
+      <div class="set-group">
+        <div class="set-head">Structured output (JSON Schema) <span class="hint" id="jsonSchemaStatus">optional</span></div>
+        <textarea id="jsonSchema" class="input mono-ish" rows="5" spellcheck="false" placeholder='{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}' aria-label="Structured output JSON Schema"></textarea>
+        <div class="row gap schema-actions">
+          <button type="button" class="link-btn" id="jsonSchemaPreset">Insert example</button>
+          <button type="button" class="link-btn" id="jsonSchemaClear">Clear</button>
+        </div>
+      </div>
+
+      <div class="set-group">
+        <div class="set-head">Thinking</div>
+        <div class="pill-group" id="thinkMode">
+          <button data-v="auto">Auto</button><button data-v="on">On</button><button data-v="off">Off</button>
+        </div>
+        <label class="check"><input type="checkbox" id="expandThinking"><span>Show thinking and steps while they happen</span></label>
+      </div>
+
+      <div class="set-group">
+        <div class="set-head">Web search</div>
+        <label class="check"><input type="checkbox" id="searchRewrite"><span>Let the model write the search query</span></label>
+        <div class="field"><span>Results to read</span>
+          <select id="searchResults" aria-label="Search results to read" class="input"><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></div>
+        <div class="field"><span>Engine</span>
+          <select id="searchEngine" aria-label="Search engine" class="input"><option value="duckduckgo">DuckDuckGo (no key)</option><option value="searxng">SearXNG</option></select></div>
+        <input id="searxUrl" class="input hidden" placeholder="http://localhost:8888" aria-label="SearXNG URL">
+      </div>
+    </div>
+  </section>
+  <div id="scrim"></div>
+
+  <!-- ============ MAIN ============ -->
+  <main id="main">
+    <header id="topbar">
+      <button class="icon-btn hidden" id="openSidebar" title="Open sidebar (Ctrl .)" aria-label="Open sidebar" data-icon="panel"></button>
+      <button id="chatTitle" class="title-btn" title="Rename"></button>
+      <div class="grow"></div>
+      <div class="menu-wrap">
+        <button class="ghost-btn hidden" id="exportBtn"><span data-icon="download"></span>Export</button>
+        <div class="menu hidden" id="exportMenu">
+          <button data-fmt="md"><span data-icon="file"></span>Markdown (.md)</button>
+          <button data-fmt="md-think"><span data-icon="file"></span>Markdown + thinking</button>
+          <button data-fmt="json"><span data-icon="code"></span>JSON (.json)</button>
+          <button data-fmt="txt"><span data-icon="file"></span>Plain text (.txt)</button>
+          <hr><button data-fmt="copy"><span data-icon="copy"></span>Copy as Markdown</button>
+        </div>
+      </div>
+    </header>
+
+    <div id="scroller">
+      <div id="welcome" class="welcome">
+        <div class="hero-mark" data-icon="guanacoMark"></div>
+        <h1 id="greeting">Hello</h1>
+      </div>
+      <div id="messages"></div>
+    </div>
+
+    <div id="composerWrap">
+      <div id="slashMenu" class="slash-menu hidden"></div>
+      <button id="jumpBtn" class="jump hidden" data-icon="down" title="Scroll to bottom" aria-label="Scroll to bottom"></button>
+      <div id="ctxWarn" class="ctx-warn hidden" role="status"><span data-icon="alert"></span><span class="txt"></span><button type="button" class="btn sm" id="ctxGrowBtn"></button></div>
+      <div id="routeBanner" class="ctx-warn route-banner hidden" role="status"><span data-icon="zap"></span><span class="txt"></span><button type="button" class="btn sm" id="routeActionBtn"></button><button type="button" class="icon-btn sm" id="routeDismissBtn" title="Dismiss" aria-label="Dismiss" data-icon="x"></button></div>
+      <form id="composer" class="composer">
+        <div id="attachments" class="attachments"></div>
+        <textarea id="input" rows="1" placeholder="Message" aria-label="Message" autocomplete="off"></textarea>
+        <div class="composer-bar">
+          <div class="menu-wrap">
+            <button type="button" class="c-btn" id="plusMenuBtn" title="Add files, folder, or prompts" aria-label="More actions" data-icon="plus"></button>
+            <div class="menu up hidden" id="plusMenu" style="left:0;right:auto;min-width:210px">
+              <button type="button" id="attachBtn"><span data-icon="plus"></span>Attach files</button>
+              <button type="button" id="folderBtn"><span data-icon="folder"></span>Attach folder</button>
+              <button type="button" id="promptsBtn"><span data-icon="book"></span>Prompt library <kbd>/</kbd></button>
+              <hr>
+              <button type="button" id="ragMenuBtn"><span data-icon="file"></span>Search my documents <span id="ragMenuBadge" class="cloud-badge hidden" style="margin-left:auto">On</span></button>
+            </div>
+          </div>
+          <button type="button" class="c-btn toggle" id="searchToggle" title="Web search"><span data-icon="globe"></span><span class="lbl">Search</span></button>
+          <button type="button" class="c-btn toggle hidden" id="ragToggle" title="Search my documents"><span data-icon="file"></span><span class="lbl">Docs</span></button>
+          <button type="button" class="c-btn toggle hidden" id="toolsToggle" title="Let the model use tools (asks before every call)"><span data-icon="zap"></span><span class="lbl">Tools</span></button>
+          <button type="button" class="c-btn toggle hidden" id="thinkToggle" title="Extended thinking"><span data-icon="bulb"></span><span class="lbl">Think</span></button>
+          <button type="button" class="c-btn toggle" id="cmpToggle" title="Compare two models side by side"><span data-icon="columns"></span><span class="lbl">Compare</span></button>
+          <button type="button" class="c-btn hidden" id="micBtn" title="Dictate" aria-label="Dictate" data-icon="mic"></button>
+          <div class="grow"></div>
+          <div class="menu-wrap ctx-wrap hidden">
+            <button type="button" class="ctx-btn" id="ctxBtn"><svg viewBox="0 0 36 36" aria-hidden="true"><circle class="ring" cx="18" cy="18" r="15.915"/><circle class="ring-on" cx="18" cy="18" r="15.915"/></svg><span class="ctx-n"></span></button>
+            <div class="menu up hidden" id="ctxMenu"></div>
+          </div>
+          <div class="menu-wrap">
+            <button type="button" class="model-btn" id="modelBtn"><span class="prov-ic" id="modelProvIc"></span><span id="modelName">Select model</span><span class="cloud-badge hidden" id="modelCloud"></span><span data-icon="chev"></span></button>
+            <div class="menu up model-menu hidden" id="modelMenu">
+              <div class="mm-search"><span data-icon="search"></span><input id="modelSearch" placeholder="Search models" aria-label="Search models" autocomplete="off"><button type="button" class="icon-btn sm" id="modelRefresh" title="Refresh model lists" aria-label="Refresh model lists" data-icon="refresh"></button></div>
+              <div id="modelList" class="mm-list"></div>
+              <div class="mm-foot">
+                <button type="button" data-manage><span data-icon="box"></span>Ollama models</button>
+                <button type="button" data-providers><span data-icon="plug"></span>Providers</button>
+              </div>
+            </div>
+          </div>
+          <button type="button" class="model-btn cmp-model hidden" id="cmpModelBtn" title="Second model to compare with"><span class="vs">vs</span><span class="prov-ic hidden" id="cmpProvIc"></span><span id="cmpName">Pick model</span><span data-icon="chev"></span></button>
+          <button type="submit" class="send" id="sendBtn" title="Send (Enter)" aria-label="Send message" data-icon="up"></button>
+        </div>
+        <input type="file" id="fileInput" multiple hidden>
+        <input type="file" id="folderInput" webkitdirectory directory multiple hidden>
+      </form>
+      <div class="disclaimer" id="disclaimer">Local models can make mistakes. Double-check important answers.</div>
+      <div class="suggest" id="suggest">
+        <button data-p="Review this code for bugs and security issues:&#10;&#10;"><span data-icon="code"></span>Code review</button>
+        <button data-p="Explain how this works, step by step: "><span data-icon="bulb"></span>Explain</button>
+        <button data-p="Write a bash script that "><span data-icon="term"></span>Script</button>
+        <button data-p="Summarize the following:&#10;&#10;"><span data-icon="file"></span>Summarize</button>
+      </div>
+    </div>
+    <div id="dropZone" class="drop hidden"><div><span data-icon="upload"></span>Drop files or folders to attach</div></div>
+  </main>
+
+  <!-- ============ PREVIEW PANEL ============ -->
+  <div id="artResize" class="hidden" role="separator" aria-orientation="vertical" aria-label="Resize the preview" aria-valuemin="25" aria-valuemax="70" tabindex="0"></div>
+  <aside id="artPanel" class="hidden" aria-label="Preview">
+    <header class="art-head">
+      <div class="art-name"><b id="artTitle"></b><small id="artSub"></small></div>
+      <div class="pill-group" id="artTabs" role="tablist" aria-label="View"><button type="button" role="tab" data-v="view">Preview</button><button type="button" role="tab" data-v="code">Code</button></div>
+      <button type="button" class="icon-btn sm" id="artRun" title="Run again" aria-label="Run again" data-icon="refresh"></button>
+      <button type="button" class="icon-btn sm" id="artCopy" title="Copy code" aria-label="Copy code" data-icon="copy"></button>
+      <button type="button" class="icon-btn sm" id="artDownload" title="Download" aria-label="Download" data-icon="download"></button>
+      <button type="button" class="icon-btn sm" id="artClose" title="Close (Esc)" aria-label="Close preview" data-icon="x"></button>
+    </header>
+    <div id="artView"></div>
+    <div id="artCode" class="hidden" tabindex="0"><pre><code class="hljs"></code></pre></div>
+    <div id="artProblem" class="hidden" role="alert"><span data-icon="alert"></span><span class="txt"></span><button type="button" class="btn sm primary" id="artFix">Ask to fix</button><button type="button" class="btn sm" id="artHalt">Stop it</button><button type="button" class="icon-btn sm" id="artDismiss" title="Dismiss" aria-label="Dismiss" data-icon="x"></button></div>
+    <details id="artLogs" class="hidden"><summary><span>Console</span></summary><pre></pre></details>
+  </aside>
+</div>
+
+<!-- ============ MODALS ============ -->
+<div class="modal hidden" id="providersModal">
+  <div class="dialog wide" role="dialog" aria-modal="true" aria-labelledby="providersModalTitle">
+    <div class="dlg-head"><h2 id="providersModalTitle">Providers</h2><button class="icon-btn" data-close aria-label="Close" data-icon="x"></button></div>
+    <div class="dlg-body">
+      <p class="muted small" id="provIntro">Ollama is always local. Cloud providers stay off until you add a key, and a chat only ever uses the provider you pick — Guanaco never falls back to another one.</p>
+      <div class="lan-banner hidden" id="provLan"><span data-icon="alert"></span><span class="grow">Running with <code>-lan</code>: provider settings are read-only and cloud providers are blocked. <span id="provLanUrls"></span></span></div>
+      <div id="provList" class="prov-list"></div>
+
+      <details class="add-prov" id="addProv">
+        <summary><span data-icon="plus"></span>Add an OpenAI-compatible endpoint</summary>
+        <div class="add-body">
+          <div class="presets" id="provPresets">
+            <button type="button" data-n="LM Studio" data-u="http://localhost:1234/v1">LM Studio</button>
+            <button type="button" data-n="llama.cpp" data-u="http://localhost:8080/v1">llama.cpp</button>
+            <button type="button" data-n="vLLM" data-u="http://localhost:8000/v1">vLLM</button>
+            <button type="button" data-n="OpenRouter" data-u="https://openrouter.ai/api/v1">OpenRouter</button>
+            <button type="button" data-n="Groq" data-u="https://api.groq.com/openai/v1">Groq</button>
+          </div>
+          <div class="grid2">
+            <input class="input" id="newProvName" aria-label="Endpoint name" placeholder="Name">
+            <input class="input" id="newProvUrl" aria-label="Endpoint base URL" placeholder="Base URL, e.g. http://localhost:1234/v1">
+          </div>
+          <input class="input" id="newProvKey" aria-label="Endpoint API key" type="password" placeholder="API key (optional for local servers)" autocomplete="off">
+          <div class="row between">
+            <span class="muted small">Local or cloud is detected from the URL (loopback and private addresses count as local).</span>
+            <button class="btn primary" id="newProvAdd" type="button">Add endpoint</button>
+          </div>
+        </div>
+      </details>
+
+      <div class="prov-card loc imggen-card" id="imgGenCard">
+        <div class="pv-head">
+          <span class="pv-ic" data-icon="image"></span>
+          <div class="pv-title">
+            <b>Local image generation</b>
+            <span class="pv-tags"><span class="tag loc">Local</span><span class="muted small"><code>/image &lt;prompt&gt;</code> or pick an image model</span></span>
+          </div>
+        </div>
+        <div class="pv-body">
+          <div class="pv-row">
+            <span class="pv-lbl">Backend</span>
+            <select class="input" id="imgGenProvider" aria-label="Local image generation backend"></select>
+          </div>
+          <div class="presets hidden" id="imgGenPresets">
+            <button type="button" data-p="comfyui">ComfyUI (8188)</button>
+            <button type="button" data-u="http://127.0.0.1:8080/v1" data-m="">sd-server</button>
+            <button type="button" data-u="http://127.0.0.1:7860/v1" data-m="">Forge</button>
+            <button type="button" data-u="http://127.0.0.1:7801/v1" data-m="">SwarmUI</button>
+          </div>
+          <div class="pv-row hidden" id="imgGenUrlRow">
+            <span class="pv-lbl">Server URL</span>
+            <input class="input" id="imgGenUrl" aria-label="Local image server URL" placeholder="http://127.0.0.1:7860/v1">
+          </div>
+          <div class="pv-row">
+            <span class="pv-lbl">Model</span>
+            <input class="input" id="imgGenModel" list="imgGenModelList" aria-label="Image generation model" placeholder="Auto-detect Ollama image model (or leave blank for sd-server)">
+            <datalist id="imgGenModelList"></datalist>
+          </div>
+          <div class="pv-row">
+            <span class="pv-lbl">Defaults</span>
+            <select class="input" id="imgGenSize" aria-label="Default image size" style="max-width:150px">
+              <option value="">Server default</option>
+              <option value="512x512">512 × 512</option>
+              <option value="768x768">768 × 768</option>
+              <option value="1024x1024">1024 × 1024</option>
+              <option value="1024x768">1024 × 768</option>
+              <option value="768x1024">768 × 1024</option>
+              <option value="1280x720">1280 × 720</option>
+              <option value="720x1280">720 × 1280</option>
+            </select>
+            <input class="input" id="imgGenSteps" aria-label="Default steps" type="number" min="1" max="200" placeholder="Steps (auto)" style="max-width:130px">
+          </div>
+          <div class="pv-row end">
+            <span class="pv-test muted small" id="imgGenDetected"></span>
+            <button type="button" class="btn sm" id="imgGenDetectBtn">Detect Ollama models</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="pref"><div><b>Helper requests to cloud models</b><small>Auto-titles, search-query rewriting, and context compaction for cloud chats cost extra calls. Off: titles come from your first message.</small></div><input type="checkbox" class="switch" id="cloudHelpers" aria-label="Helper requests to cloud models"></div>
+      <p class="muted small prot" id="provProtection"></p>
+    </div>
+  </div>
+</div>
+
+<div class="modal hidden" id="modelsModal">
+  <div class="dialog wide" role="dialog" aria-modal="true" aria-labelledby="modelsModalTitle">
+    <div class="dlg-head"><h2 id="modelsModalTitle">Ollama models</h2><button class="icon-btn" data-close aria-label="Close" data-icon="x"></button></div>
+    <div class="dlg-body">
+      <div class="lan-banner hidden" id="modelsOffline"><span data-icon="alert"></span><span class="grow">Ollama isn't reachable.</span><button class="btn sm" id="modelsFix">Detect / start</button></div>
+      <div class="pull-row">
+        <input id="pullName" aria-label="Model to pull" class="input grow" placeholder="Pull a model, e.g. qwen2.5-coder:7b (separate several with commas)" autocomplete="off">
+        <button class="btn primary" id="pullBtn">Pull</button>
+        <button class="btn danger hidden" id="pullCancel">Cancel</button>
+      </div>
+      <div id="pullChips" class="pull-chips"></div>
+      <div id="pullProgress" class="pull-progress hidden"><div class="bar"><i></i></div><span class="txt"></span></div>
+      <div class="set-head">Loaded in memory</div>
+      <div id="psList" class="model-table"></div>
+      <div class="set-head">Installed <span id="modelTotal" class="muted small"></span></div>
+      <div class="pull-row"><input id="modelFilter" aria-label="Filter installed models" class="input grow" placeholder="Filter installed models" autocomplete="off">
+        <select id="modelSort" aria-label="Sort models by" class="input"><option value="name">Name</option><option value="size">Size</option><option value="recent">Recently updated</option></select></div>
+      <div id="modelTable" class="model-table"></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal hidden" id="llamaModal">
+  <div class="dialog wide" role="dialog" aria-modal="true" aria-labelledby="llamaModalTitle">
+    <div class="dlg-head"><h2 id="llamaModalTitle">llama.cpp models</h2><button class="icon-btn" data-close aria-label="Close" data-icon="x"></button></div>
+    <div class="dlg-body">
+      <div class="lan-banner hidden" id="llamaOffline"><span data-icon="alert"></span><span class="grow" id="llamaOfflineMsg">llama-server isn't reachable.</span></div>
+      <p class="muted small" id="llamaNote">llama-server serves the .gguf files in its models folder. Add or remove files there; models load when a chat first uses them.</p>
+      <div id="llamaList" class="model-table"></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal hidden" id="prefsModal">
+  <div class="dialog prefs" role="dialog" aria-modal="true" aria-labelledby="prefsModalTitle">
+    <div class="dlg-head"><h2 id="prefsModalTitle">Preferences</h2><button class="icon-btn" data-close aria-label="Close" data-icon="x"></button></div>
+    <div class="pref-layout">
+    <nav class="pref-nav" aria-label="Preferences sections">
+      <button type="button" class="on" data-goto="pg-general"><span data-icon="gear"></span>General</button>
+      <button type="button" data-goto="pg-chat"><span data-icon="chat"></span>Chat</button>
+      <button type="button" data-goto="pg-conn"><span data-icon="plug"></span>Connections</button>
+    </nav>
+    <div class="dlg-body">
+      <section class="pref-group" id="pg-general"><h3>General</h3><div class="pref-card">
+      <div class="pref"><div><b>Your name</b><small>Used in the greeting</small></div><input id="userName" aria-label="Your name" class="input" placeholder="Name"></div>
+      <div class="pref"><div><b>Theme</b></div>
+        <div class="pill-group" id="themeSel"><button data-v="dark">Dark</button><button data-v="light">Light</button><button data-v="system">System</button></div></div>
+      <div class="pref"><div><b>Response font</b></div>
+        <div class="pill-group" id="fontSel"><button data-v="sans">Sans</button><button data-v="serif">Serif</button><button data-v="mono">Mono</button></div></div>
+      </div></section>
+      <section class="pref-group" id="pg-chat"><h3>Chat</h3><div class="pref-card">
+      <div class="pref"><div><b>Auto-title chats</b><small>Asks the model for a short title after the first reply</small></div><input type="checkbox" class="switch" id="autoTitle" aria-label="Auto-title chats"></div>
+      <div class="pref"><div><b>Open previews by themselves</b><small>Shows web pages, React components and diagrams next to the chat while they are written</small></div><input type="checkbox" class="switch" id="artifactsAuto" aria-label="Open previews by themselves"></div>
+      <div class="pref"><div><b>Enter sends</b><small>Off: Ctrl+Enter sends</small></div><input type="checkbox" class="switch" id="enterSends" aria-label="Enter sends"></div>
+      </div></section>
+      <section class="pref-group" id="pg-conn"><h3>Connections &amp; tools</h3><div class="pref-card">
+      <div class="pref"><div><b>Ollama</b><small id="ollamaUrlTxt"></small></div><span class="muted small">Auto-detected; pin it with the <code>-ollama</code> flag</span></div>
+      <div class="pref"><div><b>Documents → cloud models</b><small>Off: document excerpts are never sent to a cloud model (Documents are skipped instead)</small></div><input type="checkbox" class="switch" id="ragCloud" aria-label="Send document excerpts to cloud models"></div>
+      <div class="pref"><div><b>Tools (MCP)</b><small>Let local models call tools — you approve every call</small></div><button class="btn" id="manageTools">Manage…</button></div>
+      <div class="pref"><div><b>Voice</b><small>Read replies aloud and dictate messages</small></div><button class="btn" id="voiceBtn">Set up…</button></div>
+      <div class="pref"><div><b>Prompt library</b><small>Reusable prompts — type <code>/</code> in the message box</small></div><button class="btn" id="managePrompts">Manage…</button></div>
+      </div></section>
+      <section class="pref-group" id="pg-data"><h3>Your data</h3><div class="pref-card">
+      <div class="pref"><div><b>Back up everything</b><small>One zip with chats, settings and provider setup. API keys are never included.</small></div><button class="btn" id="backupBtn">Back up</button></div>
+      <div class="pref"><div><b>Restore from backup</b><small>Choose a Guanaco backup zip</small></div><button class="btn" id="restoreBtn">Restore…</button><input type="file" id="restoreFile" accept=".zip,application/zip" hidden></div>
+      <div class="pref"><div><b>Export all chats</b><small>One JSON file with everything (API keys are never included)</small></div><button class="btn" id="exportAll">Export</button></div>
+      <div class="pref"><div><b>Import chats</b><small>From a Guanaco JSON export</small></div><button class="btn" id="importBtn">Import</button><input type="file" id="importFile" accept=".json" hidden></div>
+      </div></section>
+      <section class="pref-group danger" id="pg-danger"><h3>Danger zone</h3><div class="pref-card">
+      <div class="pref"><div><b>Delete all chats</b><small>Cannot be undone</small></div><button class="btn danger" id="deleteAll">Delete all</button></div>
+      </div></section>
+    </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal hidden" id="restoreModal">
+  <div class="dialog sm" role="dialog" aria-modal="true" aria-labelledby="restoreModalTitle">
+    <div class="dlg-head"><h2 id="restoreModalTitle">Restore backup</h2><button class="icon-btn" data-close aria-label="Close" data-icon="x"></button></div>
+    <div class="dlg-body">
+      <p class="muted small" id="restoreFileName"></p>
+      <div class="pill-group" id="restoreMode"><button data-v="merge" class="on">Merge</button><button data-v="replace">Replace</button></div>
+      <p class="muted small" id="restoreModeNote"></p>
+      <label class="check"><input type="checkbox" id="restoreSettings"><span>Also restore settings</span></label>
+      <label class="check"><input type="checkbox" id="restoreProviders"><span>Also restore provider setup (cloud providers stay off)</span></label>
+    </div>
+    <div class="dlg-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="restoreGo">Restore</button></div>
+  </div>
+</div>
+
+<div class="modal hidden" id="toolsModal">
+  <div class="dialog wide" role="dialog" aria-modal="true" aria-labelledby="toolsModalTitle">
+    <div class="dlg-head"><h2 id="toolsModalTitle">Tools</h2><button class="icon-btn" data-close aria-label="Close" data-icon="x"></button></div>
+    <div class="dlg-body">
+      <p class="muted small">Tools let a <b>local</b> model do things — read files, fetch pages, keep notes. They come from <b>MCP servers</b>: programs that run on this computer with <b>your permissions</b>, so only add ones you trust. Guanaco shows the exact arguments and asks before every call. Tools never work with cloud models.</p>
+      <div class="set-head">Your tool servers</div>
+      <div id="toolList" class="pl-list tall"></div>
+      <div class="set-head">Always allowed</div>
+      <p class="muted small">Tools you chose “Run &amp; always allow” for. Changing a server's command cancels its entries.</p>
+      <div id="toolsAllowList" class="pl-list"></div>
+      <hr>
+      <div class="set-head" id="tsFormTitle">Add a tool server</div>
+      <div class="pull-chips" id="tsPresets"></div>
+      <input id="tsName" aria-label="Tool server name" class="input" placeholder="Name" style="width:100%">
+      <input id="tsCmd" aria-label="Tool server command" class="input mono-ish" placeholder="Command, e.g. npx -y @modelcontextprotocol/server-filesystem C:\Users\you\Documents" style="width:100%">
+      <textarea id="tsEnv" aria-label="Environment variables, one KEY=value per line" class="input mono-ish" rows="2" placeholder="Environment variables (optional) — one KEY=value per line"></textarea>
+      <div id="tsMsg" class="muted small rag-msg"></div>
+      <div class="row gap" style="justify-content:flex-end"><button class="btn" id="tsClear">Clear</button><button class="btn primary" id="tsSave">Save server</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal hidden" id="voiceModal">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="voiceModalTitle">
+    <div class="dlg-head"><h2 id="voiceModalTitle">Voice</h2><button class="icon-btn" data-close aria-label="Close" data-icon="x"></button></div>
+    <div class="dlg-body">
+      <div class="set-head">Read aloud</div>
+      <p class="muted small" id="ttsNote"></p>
+      <div class="pref"><div><b>Read new replies automatically</b></div><input type="checkbox" class="switch" id="ttsAuto" aria-label="Read new replies automatically"></div>
+      <div class="pref"><div><b>Engine</b></div>
+        <select id="ttsMode" aria-label="Read aloud engine" class="input">
+          <option value="wasm">Built-in AI voice (local)</option>
+          <option value="browser">Browser / OS voices</option>
+          <option value="server">Local TTS server</option>
+        </select></div>
+      <div class="pref hidden" id="ttsOnlineRow"><div><b>Include online voices</b><small>Chrome/Edge send reply text to Google or Microsoft</small></div><input type="checkbox" class="switch" id="ttsOnline" aria-label="Include online voices"></div>
+      <div id="ttsServerBox" class="whisper-box hidden">
+        <p class="muted small">Connect to a local OpenAI-compatible TTS server (e.g. Kokoro-FastAPI or Piper). Only this computer or your local network is allowed.</p>
+        <div class="pref"><div><b>Server URL</b></div><input id="ttsUrl" aria-label="Text-to-speech server URL" class="input" placeholder="http://127.0.0.1:8880"></div>
+        <div class="pref"><div><b>Model name</b></div><input id="ttsModel" aria-label="Text-to-speech model name" class="input" placeholder="kokoro"></div>
+        <div class="row gap"><button class="btn" id="ttsServerTest">Test &amp; load voices</button></div>
+        <div id="ttsServerMsg" class="muted small rag-msg"></div>
+      </div>
+      <div class="pref"><div><b>Voice</b></div><select id="ttsVoice" aria-label="Voice" class="input"></select></div>
+      <div class="pref"><div><b>Speed</b></div><div class="row gap"><input type="range" id="ttsRate" aria-label="Reading speed" min="0.6" max="1.6" step="0.05" style="width:120px"><span id="ttsRateVal" class="muted small" style="width:44px"></span></div></div>
+      <div class="row gap" style="justify-content:flex-end"><button class="btn" id="ttsTest">Play sample</button></div>
+      <hr>
+      <div class="set-head">Dictation</div>
+      <div class="pref"><div><b>Speech to text</b><small>Adds a microphone button to the message box</small></div>
+        <select id="sttMode" aria-label="Dictation" class="input"><option value="off">Off</option><option value="whisper">Local whisper server</option><option value="browser">Browser dictation</option></select></div>
+      <p class="muted small hidden" id="browserSttNote">Browser dictation may send your audio to Google or Microsoft. Prefer the local whisper server if that matters.</p>
+      <div id="whisperBox" class="whisper-box hidden">
+        <p class="muted small">Start a whisper server on this computer, e.g. whisper.cpp: <code>whisper-server -m ggml-base.en.bin --port 8081</code>. Only this computer or your local network is allowed; audio never goes anywhere else.</p>
+        <div class="pref"><div><b>Server URL</b></div><input id="whisperUrl" aria-label="Speech-to-text server URL" class="input" placeholder="http://127.0.0.1:8081"></div>
+        <div class="pref"><div><b>API style</b></div><select id="whisperStyle" aria-label="Speech-to-text API style" class="input"><option value="inference">whisper.cpp (/inference)</option><option value="openai">OpenAI-compatible (/v1/audio/transcriptions)</option></select></div>
+        <div class="pref" id="whisperModelRow"><div><b>Model name</b><small>Only for OpenAI-style servers</small></div><input id="whisperModel" aria-label="Speech-to-text model name" class="input" placeholder="whisper-1"></div>
+        <div class="pref"><div><b>Language</b><small>Blank = auto-detect (e.g. en)</small></div><input id="sttLang" aria-label="Dictation language" class="input" placeholder="auto"></div>
+        <div class="row gap"><button class="btn" id="whisperTest">Test connection</button></div>
+        <div id="whisperMsg" class="muted small rag-msg"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal hidden" id="ragModal">
+  <div class="dialog wide" role="dialog" aria-modal="true" aria-labelledby="ragModalTitle">
+    <div class="dlg-head"><h2 id="ragModalTitle">Documents</h2><button class="icon-btn" data-close aria-label="Close" data-icon="x"></button></div>
+    <div class="dlg-body">
+      <p class="muted small">Index your own files and Guanaco adds the most relevant passages to your questions (turn on <b>Search my documents</b> under <b>+</b> in the message box). Files are embedded by a <b>local</b> model and stored only on this computer. Code, Markdown, TXT, CSV and PDF files work; a scanned PDF has no text to read.</p>
+      <div class="row gap">
+        <select id="ragProvSel" aria-label="Embedding provider" class="input" style="width:150px"></select>
+        <input id="ragModelIn" aria-label="Embedding model" class="input" list="ragModelList" placeholder="Embedding model, e.g. nomic-embed-text (optional for keyword search)" style="flex:1;min-width:0;width:auto">
+        <datalist id="ragModelList"></datalist>
+        <button class="btn" id="ragTest">Test</button>
+      </div>
+      <div id="ragMsg" class="muted small rag-msg"></div>
+      <div class="row gap">
+        <button class="btn primary" id="ragAddFiles">Add files…</button>
+        <button class="btn" id="ragAddFolder">Add folder…</button>
+        <button class="btn hidden" id="ragCancel">Cancel</button>
+        <button class="btn hidden" id="ragPull"></button>
+      </div>
+      <input type="file" id="ragFileIn" multiple hidden>
+      <input type="file" id="ragFolderIn" webkitdirectory directory multiple hidden>
+      <div id="ragList" class="pl-list tall"></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal hidden" id="profileModal">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pfTitle">
+    <div class="dlg-head"><h2 id="pfTitle">New profile</h2><button class="icon-btn" data-close aria-label="Close" data-icon="x"></button></div>
+    <div class="dlg-body">
+      <input id="pfName" aria-label="Profile name" class="input" placeholder="Profile name" style="width:100%">
+      <textarea id="pfPrompt" aria-label="Profile system prompt" class="input mono-ish" rows="7" placeholder="System prompt — how this assistant should behave…"></textarea>
+      <div class="pref"><div><b>Default model</b><small>Local models only. Selected when you pick this profile.</small></div><select id="pfModel" aria-label="Default model" class="input"></select></div>
+      <div class="pref"><div><b>Temperature</b><small>Leave blank to use your Generation setting</small></div><input id="pfTemp" aria-label="Temperature" class="input" type="number" min="0" max="2" step="0.05" placeholder="—"></div>
+    </div>
+    <div class="dlg-foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="pfSave">Save profile</button></div>
+  </div>
+</div>
+
+<div class="modal hidden" id="promptsModal">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="promptsModalTitle">
+    <div class="dlg-head"><h2 id="promptsModalTitle">Prompt library</h2><button class="icon-btn" data-close aria-label="Close" data-icon="x"></button></div>
+    <div class="dlg-body">
+      <p class="muted small">Type <code>/</code> in the message box to insert one. <code>{{placeholders}}</code> get selected for you — press Tab to jump to the next.</p>
+      <div id="promptList" class="pl-list"></div>
+      <hr>
+      <input id="plName" aria-label="Prompt name" class="input" placeholder="Name" style="width:100%">
+      <textarea id="plText" aria-label="Prompt text" class="input mono-ish" rows="5" placeholder="Prompt text"></textarea>
+      <div class="row gap" style="justify-content:flex-end"><button class="btn" id="plClear">Clear</button><button class="btn primary" id="plSave">Add prompt</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal hidden" id="promptModal">
+  <div class="dialog sm" role="dialog" aria-modal="true" aria-labelledby="promptTitle">
+    <div class="dlg-head"><h2 id="promptTitle"></h2></div>
+    <div class="dlg-body"><p id="promptMsg" class="muted"></p><input id="promptInput" aria-labelledby="promptTitle" class="input"></div>
+    <div class="dlg-foot"><button class="btn" id="promptCancel">Cancel</button><button class="btn primary" id="promptOk">OK</button></div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/purify.min.js"></script>
+<script src="vendor/highlight.min.js"></script>
+<script src="vendor/katex/katex.min.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
