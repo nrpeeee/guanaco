@@ -1,8 +1,10 @@
 # Guanaco
 
+[![CI](https://github.com/nrpeeee/guanaco/actions/workflows/ci.yml/badge.svg)](https://github.com/nrpeeee/guanaco/actions/workflows/ci.yml)
 ![Go 1.26+](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)
 ![Windows and Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-555)
 ![Local-first](https://img.shields.io/badge/local--first-Ollama%20%7C%20llama.cpp%20%7C%20ComfyUI-d9a273)
+[![MIT license](https://img.shields.io/badge/license-MIT-555)](LICENSE)
 
 A local-first chat client for [Ollama](https://ollama.com), [llama.cpp](https://github.com/ggml-org/llama.cpp) and [ComfyUI](https://github.com/comfyanonymous/ComfyUI), with optional cloud providers. It runs as a desktop app or in your browser: a Go backend with a plain JavaScript frontend embedded in one binary.
 
@@ -33,7 +35,7 @@ The interface is graphite with one accent: **fawn** marks what runs on your mach
 
 ## Install
 
-You need [Go](https://go.dev/dl/) 1.26 or newer, and at least one backend (Ollama is enabled by default).
+Prebuilt Windows and Linux downloads are on the [releases page](https://github.com/nrpeeee/guanaco/releases). To build from source, you need [Go](https://go.dev/dl/) 1.26 or newer. Either way you also need at least one model backend (Ollama is enabled by default).
 
 ```sh
 git clone https://github.com/nrpeeee/guanaco.git
@@ -129,3 +131,7 @@ go test -tags desktop -race ./...
 go vet -tags desktop ./...
 node --check web/js/<file>.js
 ```
+
+## License
+
+[MIT](LICENSE). Bundled third-party code and fonts keep their own licenses, in [web/vendor/licenses](web/vendor/licenses).

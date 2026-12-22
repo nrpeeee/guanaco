@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install desktop dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev libx11-dev
+      - run: go test -tags desktop -race ./...
+      - run: go vet -tags desktop ./...
+      - name: Check JavaScript syntax
+        shell: bash
+        run: |
+          for f in web/js/*.js web/theme-init.js web/sandbox/frame.js web/sandbox/lib/hook.js web/sandbox/lib/*-host.js; do
+            node --check "$f" || exit 1
+          done
+      - run: node --test web/test/helpers.test.mjs
