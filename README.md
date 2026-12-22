@@ -1,5 +1,9 @@
 # Guanaco
 
+![Go 1.26+](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)
+![Windows and Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-555)
+![Local-first](https://img.shields.io/badge/local--first-Ollama%20%7C%20llama.cpp%20%7C%20ComfyUI-d9a273)
+
 A local-first chat client for [Ollama](https://ollama.com), [llama.cpp](https://github.com/ggml-org/llama.cpp) and [ComfyUI](https://github.com/comfyanonymous/ComfyUI), with optional cloud providers. It runs as a desktop app or in your browser: a Go backend with a plain JavaScript frontend embedded in one binary.
 
 The interface is graphite with one accent: **fawn** marks what runs on your machine, **slate** marks what leaves it.
