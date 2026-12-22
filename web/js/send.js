@@ -382,6 +382,7 @@ export function submitText(text) {
   if (!currentModel()) { toast('Pick a model first', true); return false; }
   if (!isTextChatModel(curProv(), currentModel())) { toast('Pick a text-chat model first', true); return false; }
   if (!S.chat || S.streams.has(S.chat.id)) return false;
+  if (isCompacting(S.chat.id)) { toast('Wait for compaction to finish'); return false; }
   post(text, [], null, { single: true });
   return true;
 }
@@ -927,6 +928,7 @@ export function stop() { if (S.chat) S.streams.get(S.chat.id)?.abort(); }
 
 export async function regenerate(msgId) {
   const chat = S.chat; if (!chat || S.streams.has(chat.id)) return;
+  if (isCompacting(chat.id)) { toast('Wait for compaction to finish'); return; }
   const i = chat.messages.findIndex(m => m.id === msgId);
   if (i < 0) return;
   const orig = chat.messages[i];
@@ -944,6 +946,7 @@ export async function regenerate(msgId) {
       ? { provider: orig.provider, model: orig.provider === 'local-image' ? (S.settings.imageGenModel || orig.model || '') : (orig.model || '') }
       : await resolveImageTarget();
     if (target.error) { toast(target.error, true); return; }
+    if (S.streams.has(chat.id) || isCompacting(chat.id) || chat.messages[i] !== orig) return; // changed while the target was looked up
     const fork = beginFork(chat, i);
     renderAll(i);
     runImageGen(chat, orig.imageGen, target, { fork });
@@ -959,6 +962,7 @@ export async function regenerate(msgId) {
 
 export function editUser(el, m) {
   const chat = S.chat; if (!chat || S.streams.has(chat.id)) return;
+  if (isCompacting(chat.id)) { toast('Wait for compaction to finish'); return; }
   const col = $('.user-col', el);
   col.innerHTML = `<div class="edit-box"><textarea></textarea><div class="row"><button class="btn" data-x>Cancel</button><button class="btn primary" data-s>Save & submit</button></div></div>`;
   const ta = $('textarea', col); ta.value = m.content;
@@ -968,6 +972,7 @@ export function editUser(el, m) {
   const save = async () => {
     const v = ta.value.trim(); if (!v && !m.attachments?.length) return;
     if (S.streams.has(chat.id)) { toast('Wait for the reply to finish'); return; } // started after the edit was opened
+    if (isCompacting(chat.id)) { toast('Wait for compaction to finish'); return; }
     const i = chat.messages.indexOf(m); if (i < 0) return;
     if (v === m.content) { const nx = chat.messages[i + 1]; if (nx) regenerate(nx.id); else renderUser(el, m); return; }
     const imgCmd = parseImageCommand(v);
@@ -990,6 +995,7 @@ export function editUser(el, m) {
       if (imgTarget.error) { toast(imgTarget.error, true); return; }
       imgOpts = buildImageGenOpts({ prompt: v, size: '', steps: 0, seed: null, n: 1 });
     }
+    if (S.streams.has(chat.id) || isCompacting(chat.id) || chat.messages[i] !== m) { toast('The chat changed meanwhile, try again'); return; } // while the target was looked up
     // Edit = new version of this message; the old message and everything after it stays reachable via the ‹ n/N › switcher.
     const nm = { ...m, id: uid(), content: v, created: Date.now() };
     delete nm.fork;

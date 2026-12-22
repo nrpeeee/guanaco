@@ -69,7 +69,12 @@ export function bundleHtml(html, css, js) {
     return script(s);
   });
   // Nothing refers to them: they belong to a page that has none of its own.
-  if (styles.length === css.length && !/<style\b/i.test(html)) out = styles.map(style).join('') + out;
+  // Styles go inside <head>, or at least after the doctype: anything before it means quirks mode.
+  if (styles.length === css.length && !/<style\b/i.test(html)) {
+    const tag = /<head\b[^>]*>/i.exec(out) || /<html\b[^>]*>/i.exec(out) || /<!doctype\b[^>]*>/i.exec(out);
+    const at = tag ? tag.index + tag[0].length : 0;
+    out = out.slice(0, at) + styles.map(style).join('') + out.slice(at);
+  }
   if (scripts.length === js.length && !/<script\b/i.test(html)) late.push(...scripts);
   const end = late.map(script).join('');
   if (!end) return out;

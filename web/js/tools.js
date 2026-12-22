@@ -20,6 +20,7 @@ const allowKey = (server, tool) => { const s = S.mcp.servers.find(x => x.id === 
 // One "always allow" covers all of the sandbox's tools but install_packages, the one that uses the network.
 const isSandboxSafeTool = c => isSandbox(c.server) && c.tool !== 'install_packages';
 const isAllowed = c => {
+  if (!S.mcp.loaded) return false; // the fingerprints may be out of date: ask
   const al = S.settings.toolsAllow || [];
   const k = allowKey(c.server, c.tool);
   if (k && al.includes(k)) return true;

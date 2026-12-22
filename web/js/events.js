@@ -331,8 +331,8 @@ export function bindEvents() {
     if (e.key === 'Escape') {
       const open = $$('.modal:not(.hidden)').filter(m => m.id !== 'promptModal');
       hideDrop();
+      if (document.querySelector('.lightbox')) { document.querySelector('.lightbox').remove(); return; } // a .modal too, but removed, not hidden
       if (open.length) { open.forEach(m => m.classList.add('hidden')); return; }
-      if (document.querySelector('.lightbox')) { document.querySelector('.lightbox').remove(); return; }
       if (S.chat && S.streams.has(S.chat.id)) { stop(); return; }
       closeFloating(); const menus = ['#modelMenu', '#exportMenu', '#ctxMenu', '#plusMenu'].map(x => $(x)).filter(x => x && !x.classList.contains('hidden'));
       if (menus.length) menus.forEach(x => x.classList.add('hidden')); else if (panelOpen() && !e.target.closest('textarea')?.value) closeArtifact(true);

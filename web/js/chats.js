@@ -40,6 +40,7 @@ function forkSwitch(chat, i, j) {
 }
 export function forkStep(chat, host, dir) {
   if (S.streams.has(chat.id)) { toast('Wait for the reply to finish'); return; }
+  if (isCompacting(chat.id)) { toast('Wait for compaction to finish'); return; }
   const i = chat.messages.indexOf(host), f = host.fork;
   if (i < 0 || !Array.isArray(f?.others)) return;
   const j = (Number(f.idx) || 0) + dir;
@@ -148,6 +149,7 @@ export async function compactChat(chat) {
     });
     const summary = String(res?.summary || '').trim();
     if (!summary) throw new Error('Model returned an empty summary');
+    if (older.some((m, i) => chat.messages[i] !== m)) throw new Error('the chat changed meanwhile');
 
     const maxExisting = chat.messages.reduce((mx, m) => Math.max(mx, Number(m?.created) || 0), 0);
     const now = Math.max(Date.now(), maxExisting);
@@ -359,7 +361,7 @@ export function cacheChat(c) {
   }
   return c;
 }
-const isBusy = id => S.streams.has(id) || soon.has(id) || saves.has(id) || unsaved.has(id);
+const isBusy = id => S.streams.has(id) || compacting.has(id) || soon.has(id) || saves.has(id) || unsaved.has(id);
 
 // Chats changed on disk behind our back (restore, import): read them again when they are needed. One
 // with a reply or a save under way keeps its memory copy, and putChat sorts out the difference.
@@ -487,16 +489,25 @@ function flushSoon() {
     saveChat(entry.chat, false);
   }
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSoon(); });
-window.addEventListener('pagehide', flushSoon);
+// As in state.js: keepalive only when the page is going away, and only for a chat that fits its 64 KB limit.
+let leaving = false;
+const flushLeaving = () => { leaving = true; flushSoon(); leaving = false; }; // the requests are built synchronously
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushLeaving(); });
+window.addEventListener('pagehide', flushLeaving);
 async function putChat(q) {
   const chat = q.chat, id = chat.id, quiet = q.quiet;
   q.quiet = true;
   let ok = false;
-  const put = () => api('/chats/' + id, {
-    method: 'PUT', body: cleanForSave(chat), headers: versions.has(id) ? { 'If-Match': versions.get(id) } : {},
-    onResponse: r => { const v = r.headers.get('ETag'); if (v) versions.set(id, v); },
-  });
+  const put = () => {
+    const body = cleanForSave(chat);
+    const request = keepalive => api('/chats/' + id, {
+      method: 'PUT', body, keepalive, headers: versions.has(id) ? { 'If-Match': versions.get(id) } : {},
+      onResponse: r => { const v = r.headers.get('ETag'); if (v) versions.set(id, v); },
+    });
+    if (!leaving || new Blob([body]).size >= 60 << 10) return request(false);
+    // The limit is shared by all such requests under way: one that was refused for it goes out as a normal one.
+    return request(true).catch(e => { if (e.status) throw e; return request(false); });
+  };
   try {
     for (let tries = 0; !ok && !deleted.has(id); tries++) { // deleted while this save was waiting
       try { await put(); ok = true; }

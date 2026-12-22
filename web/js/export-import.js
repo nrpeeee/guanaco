@@ -3,7 +3,7 @@ import { loadChats, refreshCache, removeChat, renderChatList } from './chats.js'
 import { newChat } from './nav.js';
 import { S } from './state.js';
 import { $, $$, api, ask, copyText, fmtBytes, toast } from './util.js';
-import { isNativeDesktop, nativePickFiles, nativeSaveBlob, pickedToFiles } from './native.js';
+import { isNativeDesktop, nativePickFiles, nativeSaveBlob, PICKED_ARCHIVE_MAX, pickedToFiles } from './native.js';
 
 // ───────────────────────── export / import ─────────────────────────
 async function download(path, fallbackName) {
@@ -77,7 +77,7 @@ export function bindBackup() {
         multiple: false,
       });
       if (r.cancelled || !r.files?.length) return;
-      const items = await pickedToFiles(r.files);
+      const items = await pickedToFiles(r.files, PICKED_ARCHIVE_MAX);
       if (items[0]) showRestoreDialog(items[0].file);
     } catch (e) { toast('Could not open backup: ' + e.message, true); }
   };
@@ -114,7 +114,7 @@ export function bindBackup() {
         multiple: false,
       });
       if (r.cancelled || !r.files?.length) return;
-      const items = await pickedToFiles(r.files);
+      const items = await pickedToFiles(r.files, PICKED_ARCHIVE_MAX);
       if (items[0]) await importChatsFile(items[0].file);
     } catch (e) { toast('Import failed: ' + e.message, true); }
   };

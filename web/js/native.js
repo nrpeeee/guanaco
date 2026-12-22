@@ -1,5 +1,5 @@
 // Native desktop bridge (Wails v3). Safe no-op in browser mode and for -lan guests.
-import { api } from './util.js';
+import { api, fmtBytes, toast } from './util.js';
 
 let isNative = false;
 let osDark = null;
@@ -64,21 +64,27 @@ const guessMime = name => {
 };
 
 // Reads user-approved file tokens from the local server into browser File objects.
-export async function pickedToFiles(pickedList) {
-  const out = [];
+// Files that are too large or can't be read are left out, and the user is told which.
+export const PICKED_MAX = 50 << 20, PICKED_ARCHIVE_MAX = 512 << 20; // the server takes backups and imports up to 512 MB
+export async function pickedToFiles(pickedList, maxSize = PICKED_MAX) {
+  const out = [], tooLarge = [], unread = [];
   for (const it of pickedList || []) {
-    if (!it?.token || (typeof it.size === 'number' && it.size > (50 << 20))) continue;
+    if (!it?.token) { unread.push(it?.name || 'file'); continue; }
+    if (typeof it.size === 'number' && it.size > maxSize) { tooLarge.push(it.name); continue; }
     try {
       const r = await fetch('/api/native/file/' + encodeURIComponent(it.token), {
         headers: { 'X-Guanaco': '1' },
       });
-      if (!r.ok) continue;
+      if (!r.ok) { unread.push(it.name); continue; }
       const blob = await r.blob();
       const type = (blob.type && blob.type !== 'application/octet-stream') ? blob.type : guessMime(it.name);
       const file = new File([blob], it.name, { type });
       out.push({ file, rel: it.rel || it.name, path: it.path || '' });
-    } catch { /* skip unreadable entry */ }
+    } catch { unread.push(it.name); }
   }
+  const names = l => l.slice(0, 3).join(', ') + (l.length > 3 ? ` and ${l.length - 3} more` : '');
+  if (tooLarge.length) toast(`${names(tooLarge)}: files up to ${fmtBytes(maxSize)}`, true);
+  if (unread.length) toast(`${names(unread)}: couldn't read ${unread.length === 1 ? 'it' : 'them'}`, true);
   return out;
 }
 

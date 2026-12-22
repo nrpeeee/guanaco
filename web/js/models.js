@@ -181,9 +181,8 @@ function pickDefaultChatModel() {
   const localChat = S.models.find(m => m.local && isAutoChatModel(m));
   if (localChat) return localChat;
 
-  // 3. Fallback to any enabled text-chat LLM (only when llama.cpp isn't still booting).
-  if (llamaProv && S.catalogErrors[llamaProv.id]) return null;
-  return S.models.find(isAutoChatModel) || null;
+  // 3. Never fall back to a cloud model: going to the cloud is the user's choice.
+  return null;
 }
 
 export async function loadCatalog(fresh = false, { startup = false } = {}) {
@@ -213,7 +212,7 @@ export async function loadCatalog(fresh = false, { startup = false } = {}) {
   // Never auto-select comfyui (or any image-gen / music-gen model) as the default model.
   if (!curFound || !isEnabledProvider(curP) || curInvalidStartup || preferLlamaUpgrade) {
     const chatSel = S.chat && findModel(S.chat.provider, S.chat.model);
-    const picked = (chatSel && isAutoChatModel(chatSel) && !preferLlamaUpgrade) ? chatSel : pickDefaultChatModel();
+    const picked = (chatSel && isAutoChatModel(chatSel) && (chatSel.local || !isLocal(curP)) && !preferLlamaUpgrade) ? chatSel : pickDefaultChatModel();
     if (picked) {
       const was = (!startup && curM && !isNonChatProvider(curP) && isTextChatModel(curP, curM) && !bootAutoSelected)
         ? `${curM} (${provName(curP)})` : '';
@@ -228,6 +227,8 @@ export async function loadCatalog(fresh = false, { startup = false } = {}) {
       if (isNonChatProvider(curP) || !isEnabledProvider(curP)) {
         S.settings.provider = llamaProv ? llamaProv.id : 'ollama';
       }
+      // Remembered, so it is selected again once its server is up.
+      if (curM && isLocal(curP) && isTextChatModel(curP, curM)) S.settings.lastLocal = { provider: curP, model: curM };
       S.settings.model = '';
       if (repairedBad) saveSettings();
     }

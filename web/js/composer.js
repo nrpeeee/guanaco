@@ -244,8 +244,13 @@ export const FOLDER_KEEP_DOT = /(^|\/)(\.gitignore|\.dockerignore|\.editorconfig
 
 const entryFile = entry => new Promise(res => entry.file(res, () => res(null)));
 
+// Junk folders, likely secrets and hidden files are never attached from a folder.
+const folderSkips = rel => FOLDER_SECRET.test(rel) || FOLDER_SKIP.test(rel) || (rel.split('/').pop().startsWith('.') && !FOLDER_KEEP_DOT.test(rel));
+const WALK_MAX = 4000;
+// Junk is left out here already, so that it can't use up the limit before the real files are reached.
 async function walkEntry(entry, rel, out) {
-  if (out.length > 4000) return;
+  if (entry.isDirectory ? FOLDER_SKIP.test(rel) : folderSkips(rel)) return;
+  if (out.length >= WALK_MAX) { out.cut = true; return; }
   if (entry.isFile) { const f = await entryFile(entry); if (f) out.push({ file: f, rel }); return; }
   if (!entry.isDirectory) return;
   const reader = entry.createReader();
@@ -263,9 +268,12 @@ async function dropInner(dt, list) {
   const dirs = entries.filter(en => en.isDirectory), plain = entries.filter(en => en.isFile);
   const files = Promise.all(plain.map(entryFile)); // now: the browser closes the drop after this event
   if (dirs.length) {
-    const pairs = [];
-    for (const en of dirs) await walkEntry(en, en.name, pairs);
-    await addFoldersInner(pairs, list);
+    for (const en of dirs) {
+      const pairs = [];
+      await walkEntry(en, en.name, pairs);
+      if (pairs.cut) toast(`${en.name}: very large folder, only its first ${WALK_MAX} files were looked at`, true);
+      if (pairs.length) await addFoldersInner(pairs, list); else toast(`Nothing to attach from ${en.name}`, true);
+    }
   }
   if (plain.length) await addFilesInner((await files).filter(Boolean), list);
 }
@@ -307,8 +315,7 @@ async function addFolder(root, list, into) {
   let bytes = 0, skipped = 0, nameOnly = 0;
   for (const { file, rel } of list) {
     const path = rel.startsWith(root + '/') ? rel.slice(root.length + 1) : rel;
-    const base = path.split('/').pop() || '';
-    if (!path || FOLDER_SECRET.test(rel) || FOLDER_SKIP.test(rel) || (base.startsWith('.') && !FOLDER_KEEP_DOT.test(rel))) { skipped++; continue; }
+    if (!path || folderSkips(rel)) { skipped++; continue; }
     if (files.length + images.length >= FOLDER_MAX_FILES) { skipped++; continue; }
     if (file.type.startsWith('image/') && file.size <= IMAGE_MAX && images.length < FOLDER_MAX_IMAGES) {
       const img = await readImage(file, `${root}/${path}`);

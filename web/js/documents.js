@@ -166,6 +166,7 @@ export function bindRag() {
       if (r.cancelled || !r.files?.length) return;
       ragMsg('Reading files…');
       const items = await pickedToFiles(r.files);
+      ragMsg('');
       indexItems(await ragFilesToItems(items, false));
     } catch (e) { ragMsg(e.message, true); }
   };
@@ -177,6 +178,7 @@ export function bindRag() {
       if (!r.files?.length) { ragMsg('No supported text or PDF files found in that folder.', true); return; }
       ragMsg(`Reading ${r.files.length} files…`);
       const items = await pickedToFiles(r.files);
+      ragMsg('');
       indexItems(await ragFilesToItems(items, true));
     } catch (e) { ragMsg(e.message, true); }
   };
